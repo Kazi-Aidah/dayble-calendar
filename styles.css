@@ -101,11 +101,10 @@
     position: relative;
 }
 
-.dayble-header-buttons {
-    background: transparent !important;
-    box-shadow: none !important;
-    color: var(--text-muted);
-}
+/* Header icon buttons use Obsidian's native `.clickable-icon` styling — no
+   chrome is set here so themes keep full control. The `.dayble-header-buttons`
+   class itself stays: the image-export filter excludes those nodes from
+   screenshots (CalendarView.ts). */
 
 /* .dayble-header,
 .dayble-month-title,
@@ -162,7 +161,7 @@
     }
 
     .dayble-header-buttons {
-        padding: 6px !important;
+        padding: var(--size-2-3);
     }
     
     .dayble-view-select {
@@ -193,6 +192,101 @@
 .dayble-view-select:hover {
     background: var(--background-modifier-hover);
     color: var(--text-normal);
+}
+
+/* Category visibility filter — custom popover only. The header button and the
+   popover's All/None/Open-settings buttons keep Obsidian's native styling. */
+.dayble-category-filter-popover {
+    position: absolute;
+    z-index: 1000;
+    top: var(--dayble-filter-top, 0);
+    left: var(--dayble-filter-left, 0);
+    /* Viewport-relative cap so long category lists scroll instead of overflowing */
+    max-height: 60vh;
+    max-width: calc(var(--size-4-12) * 6);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4-1);
+    padding: var(--size-4-2);
+    background: var(--background-primary);
+    border: var(--border-width) solid var(--background-modifier-border);
+    border-radius: var(--radius-m);
+    box-shadow: var(--shadow-s);
+}
+
+.dayble-category-filter-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--size-4-2);
+}
+
+.dayble-category-filter-title {
+    font-size: 0.85em;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.dayble-category-filter-quick {
+    display: flex;
+    gap: var(--size-2-2);
+}
+
+.dayble-category-filter-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-2-1);
+}
+
+.dayble-category-filter-item {
+    display: flex;
+    align-items: center;
+    gap: var(--size-2-3);
+    padding: var(--size-2-1) var(--size-2-2);
+    border-radius: var(--radius-s);
+    font-size: 0.85em;
+    color: var(--text-normal);
+    cursor: pointer;
+}
+
+.dayble-category-filter-item:hover {
+    background: var(--background-modifier-hover);
+}
+
+/* Category colors arrive from settings as custom properties, not inline styles */
+.dayble-category-filter-swatch {
+    flex: 0 0 auto;
+    width: var(--size-4-3);
+    height: var(--size-4-3);
+    border-radius: var(--radius-s);
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--dayble-swatch-bg, var(--background-modifier-border));
+    color: var(--dayble-swatch-fg, inherit);
+}
+
+.dayble-category-filter-swatch svg {
+    width: 100%;
+    height: 100%;
+}
+
+.dayble-category-filter-name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dayble-category-filter-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--size-4-1);
+    font-size: 0.85em;
+    color: var(--text-muted);
 }
 
 .dayble-nav-left {
@@ -489,6 +583,10 @@
 .dayble-day-number {
     font-weight: 700;
     color: var(--text-normal);
+}
+
+.dayble-day-number-clickable {
+    cursor: pointer;
 }
 
 .dayble-day-search-btn {
@@ -1162,6 +1260,7 @@ body:has(.workspace-leaf.mod-active .workspace-leaf-content[data-type="dayble-ca
 
 .dayble-modal-row {
     display: flex;
+    align-items: center;
     gap: 8px;
     margin-bottom: 8px;
 }
@@ -1176,7 +1275,6 @@ body:has(.workspace-leaf.mod-active .workspace-leaf-content[data-type="dayble-ca
     color: var(--text-normal);
     border: 1px solid var(--background-modifier-border);
     border-radius: var(--input-radius);
-    padding: 6px;
 }
 
 .dayble-custom-time-input {
@@ -1357,8 +1455,10 @@ input[type="time"]::-webkit-calendar-picker-indicator {
 
 .dayble-modal-footer {
     display: flex;
-    justify-content: space-between;
+    flex-direction: row;
     align-items: center;
+    width: 100%;
+    box-sizing: border-box;
     margin-top: 12px;
     gap: 8px;
     position: sticky;
@@ -1389,7 +1489,13 @@ input[type="time"]::-webkit-calendar-picker-indicator {
 .dayble-modal-footer-right {
     display: flex;
     gap: 8px;
+    /* Pin Cancel/Save to the right end of the footer, whatever sits on the left */
     margin-left: auto;
+}
+
+.dayble-modal-footer-left {
+    display: flex;
+    gap: 8px;
 }
 
 .dayble-event-colored.dayble-effect-striped-1 {
@@ -2411,15 +2517,12 @@ input[type="time"]::-webkit-calendar-picker-indicator {
     width: auto !important;
 }
 
-.dayble-color-swatches-row {
-    align-items: center;
-}
-
 .dayble-color-swatches {
     display: flex;
     gap: 6px;
     flex: 1;
     flex-wrap: wrap;
+    margin-bottom: var(--size-4-4);
 }
 
 .db-color-del {
@@ -2522,12 +2625,10 @@ input[type="time"]::-webkit-calendar-picker-indicator {
 }
 
 .dayble-btn.dayble-delete.db-btn {
+    /* Far left end of the footer; the right group is pushed over by its own
+       margin-left:auto (two auto margins would split the free space in half). */
     padding: 6px !important;
     box-shadow: none;
-}
-
-.dayble-btn.dayble-icon-add.db-btn {
-    padding: 8px !important;
 }
 
 .dayble-inline-code {
@@ -2554,8 +2655,8 @@ input[type="time"]::-webkit-calendar-picker-indicator {
     display: none !important;
 }
 
-.dayble-event-dim {
-    opacity: 0.6;
+.dayble-event-completed {
+    opacity: var(--dayble-complete-opacity, 1);
     transition: opacity 0.2s;
 }
 
@@ -3618,12 +3719,6 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 }
 
 
-/* pin event icon */
-button.dayble-btn.db-btn.button {
-    padding: 4px 10px !important;
-}
-
-
 .dayble-long-event:has(.dayble-event-icon) {
    padding-bottom: 6px !important;
    padding-top: 6px !important;
@@ -3920,17 +4015,162 @@ button.dayble-btn.db-btn.button {
     color: var(--text-on-accent) !important;
 }
 
-.dayble-repeat-btn {
-    width: 100%;
-    margin: 10px 0;
-    justify-content: flex-start !important;
-    font-weight: 500;
-    display: flex;
-    align-items: center;
+/* ===== Event modal layout: start/end · duration/repeat ===== */
+.dayble-modal-grid {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    gap: var(--size-4-5);
+    align-items: start;
+    margin-bottom: var(--size-4-4);
 }
 
-.dayble-repeat-btn svg {
-    margin-right: 8px;
+.dayble-modal-col {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4-4);
+    min-width: 0;
+}
+
+.dayble-modal-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-2-3);
+    min-width: 0;
+}
+
+.dayble-modal-field .dayble-modal-row {
+    margin-bottom: 0;
+    flex-wrap: wrap;
+}
+
+.dayble-modal-field > select.dayble-input {
+    flex: 0 0 auto;
+    width: 100%;
+}
+
+.dayble-modal-label {
+    color: var(--text-muted);
+    font-size: 0.85em;
+    font-weight: 600;
+}
+
+/* ===== Duration presets modal ===== */
+.dayble-duration-presets-title {
+    margin: 0 0 var(--size-4-2) 0;
+}
+
+.dayble-duration-presets-desc {
+    margin: 0 0 var(--size-4-4) 0;
+    opacity: 0.7;
+    font-size: var(--font-ui-small);
+}
+
+.dayble-duration-presets-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4-2);
+    max-height: 340px;
+    overflow: hidden;
+    margin-bottom: var(--size-4-4);
+}
+
+.dayble-duration-presets-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4-2);
+    overflow-y: auto;
+    flex: 1;
+    min-height: 0;
+}
+
+.dayble-duration-presets-row {
+    display: flex;
+    align-items: center;
+    gap: var(--size-4-2);
+}
+
+.dayble-duration-presets-row .dayble-duration-presets-value {
+    flex: 1;
+    min-width: 0;
+}
+
+.dayble-duration-presets-row > .dayble-btn:last-child {
+    /* Pin the row's action button (Delete / Add) to the right end of the row */
+    margin-left: auto;
+}
+
+/* Give the pinned Add row a solid background; flex flow keeps it at the bottom */
+.dayble-duration-presets-add-row {
+    background: var(--background-primary);
+}
+
+/* ===== Command visibility modal ===== */
+.dayble-command-visibility-modal .dayble-cmd-eye-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 30px;
+    min-height: 30px;
+    border: none;
+    border-radius: var(--radius-s);
+    cursor: pointer;
+    padding: var(--size-2-2);
+    background: transparent;
+}
+
+.dayble-command-visibility-modal .dayble-cmd-eye-btn[aria-label="Visible in palette"] {
+    background-color: color-mix(in srgb, var(--color-green) 25%, transparent);
+    color: var(--color-green);
+}
+
+.dayble-command-visibility-modal .dayble-cmd-eye-btn[aria-label="Hidden from palette"] {
+    background-color: color-mix(in srgb, var(--color-red) 25%, transparent);
+    color: var(--color-red);
+}
+
+.dayble-command-title {
+    margin: 0;
+}
+
+.dayble-command-desc {
+    margin-top: 4px;
+    opacity: 0.7;
+    margin-bottom: 8px;
+}
+
+.dayble-command-list {
+    margin-top: 8px;
+    max-height: 62vh;
+    overflow-y: auto;
+}
+
+.dayble-command-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 4px;
+    border-bottom: 1px solid var(--background-modifier-border);
+}
+
+@media (max-width: 560px) {
+    .dayble-modal-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* ===== Palette (icon, colors, category) modal ===== */
+.dayble-palette-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4-4);
+}
+
+.dayble-palette-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
 }
 
 .dayble-repeat-modal-container .db-modal-row {

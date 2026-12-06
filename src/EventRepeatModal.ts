@@ -4,15 +4,17 @@ import type { EventRecurrence } from './types';
 export default class EventRepeatModal extends Modal {
     recurrence: EventRecurrence;
     onSave: (recurrence: EventRecurrence) => void;
+    onCancel?: () => void;
     currentDate: string;
     isSaved: boolean = false;
 
-    constructor(app: App, recurrence: EventRecurrence | undefined, currentDate: string, onSave: (recurrence: EventRecurrence) => void) {
+    constructor(app: App, recurrence: EventRecurrence | undefined, currentDate: string, onSave: (recurrence: EventRecurrence) => void, onCancel?: () => void) {
         super(app);
         this.recurrence = recurrence ? JSON.parse(JSON.stringify(recurrence)) : { type: 'none', startDate: currentDate };
         if (!this.recurrence.startDate) this.recurrence.startDate = currentDate;
         this.currentDate = currentDate;
         this.onSave = onSave;
+        this.onCancel = onCancel;
     }
 
     onClose() {
@@ -192,6 +194,7 @@ export default class EventRepeatModal extends Modal {
         const cancelBtn = footer.createEl('button', { text: 'Cancel', cls: 'db-btn' });
         cancelBtn.onclick = () => {
             this.isSaved = true; // Prevent onClose from saving
+            if (this.onCancel) this.onCancel();
             this.close();
         };
         const saveBtn = footer.createEl('button', { text: 'Save', cls: 'mod-cta db-btn' });

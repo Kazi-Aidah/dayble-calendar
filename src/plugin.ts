@@ -152,8 +152,18 @@ export default class DaybleCalendarPlugin extends Plugin {
             void this.openDayble();
         });
 
-        this.addCommand({ id: 'open-calendar', name: 'Open calendar', callback: () => void this.openDayble() });
-        this.addCommand({
+        // Register commands conditionally based on hiddenCommands setting
+        const registerCmd = (cmd: { id: string, name: string, callback?: () => void, checkCallback?: (checking: boolean) => boolean }) => {
+            if (this.settings.hiddenCommands?.includes(cmd.id)) return;
+            if (cmd.checkCallback) {
+                this.addCommand({ id: cmd.id, name: cmd.name, checkCallback: cmd.checkCallback });
+            } else if (cmd.callback) {
+                this.addCommand({ id: cmd.id, name: cmd.name, callback: cmd.callback });
+            }
+        };
+
+        registerCmd({ id: 'open-calendar', name: 'Open calendar', callback: () => void this.openDayble() });
+        registerCmd({
             id: 'open-monthly-view',
             name: 'Open month view',
             callback: async () => {
@@ -168,7 +178,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 }
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'open-weekly-view',
             name: 'Open week view',
             callback: async () => {
@@ -183,7 +193,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 }
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'open-3day-view',
             name: 'Open 3-day view',
             callback: async () => {
@@ -198,7 +208,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 }
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'open-daily-view',
             name: 'Open day view',
             callback: async () => {
@@ -213,7 +223,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 }
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'open-agenda-view',
             name: 'Open agenda',
             callback: async () => {
@@ -228,7 +238,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 }
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'toggle-pinned-month',
             name: 'Show only pinned events in month view',
             callback: async () => {
@@ -241,7 +251,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 }
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'toggle-pinned-week',
             name: 'Show only pinned events in week view',
             callback: async () => {
@@ -254,7 +264,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 }
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'toggle-pinned-agenda',
             name: 'Show only pinned events in agenda view',
             callback: async () => {
@@ -267,7 +277,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 }
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'refresh-calendar',
             name: 'Refresh calendar',
             callback: async () => {
@@ -278,7 +288,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 }
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'add-new-event',
             name: 'Add new event',
             callback: async () => {
@@ -289,7 +299,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 }
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'quick-add-event',
             name: 'Quick add event for today',
             callback: () => {
@@ -298,7 +308,7 @@ export default class DaybleCalendarPlugin extends Plugin {
             }
         });
         // Peek at hidden completed events without touching the display setting :: toggle-completed-events
-        this.addCommand({
+        registerCmd({
             id: 'toggle-completed-events',
             name: 'Show/Hide completed events',
             checkCallback: (checking) => {
@@ -310,7 +320,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 return true;
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'search-events',
             name: 'Search events',
             callback: async () => {
@@ -322,8 +332,8 @@ export default class DaybleCalendarPlugin extends Plugin {
                 }
             }
         });
-        this.addCommand({ id: 'focus-today', name: 'Focus on today', callback: () => void this.focusToday() });
-        this.addCommand({
+        registerCmd({ id: 'focus-today', name: 'Focus on today', callback: () => void this.focusToday() });
+        registerCmd({
             id: 'show-current-time-line',
             name: 'Show current time line',
             checkCallback: (checking) => {
@@ -341,7 +351,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 return true;
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'hide-current-time-line',
             name: 'Hide current time line',
             checkCallback: (checking) => {
@@ -359,7 +369,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 return true;
             }
         });
-        this.addCommand({
+        registerCmd({
             id: 'toggle-holder',
             name: 'Toggle holder',
             callback: async () => {
@@ -398,6 +408,7 @@ export default class DaybleCalendarPlugin extends Plugin {
         document.documentElement.style.removeProperty('--dayble-event-desc-font-size');
         document.documentElement.style.removeProperty('--dayble-event-icon-gap');
         document.documentElement.style.removeProperty('--event-horizontal-padding');
+        document.documentElement.style.removeProperty('--dayble-complete-opacity');
     }
 
     async loadSettings() {
@@ -414,7 +425,23 @@ export default class DaybleCalendarPlugin extends Plugin {
             }
         }
 
+        // Migration: the "Dim" completed-display option was replaced by the completed events opacity slider.
+        // Old 'dim' users keep the previous look (default 0.6 opacity); everyone else keeps full opacity.
+        let migratedCompleteDim = false;
+        if (data && data.completeOpacity === undefined) {
+            if ((data.completeBehavior ?? 'dim') === 'dim') {
+                this.settings.completeBehavior = 'none';
+            } else {
+                this.settings.completeOpacity = 1;
+            }
+            migratedCompleteDim = true;
+        }
+
         await this.migrateSettings();
+
+        if (migratedCompleteDim) {
+            await this.saveSettings();
+        }
     }
 
     async migrateSettings() {
@@ -495,7 +522,8 @@ export default class DaybleCalendarPlugin extends Plugin {
         root.style.setProperty('--dayble-event-title-font-size', `${this.settings.eventTitleFontSize ?? 0.9}em`);
         root.style.setProperty('--dayble-event-desc-font-size', `${this.settings.eventDescFontSize ?? 0.85}em`);
         root.style.setProperty('--dayble-event-icon-gap', `${this.settings.eventIconGap ?? 6}px`);
-        root.style.setProperty('--event-horizontal-padding', `${this.settings.eventHorizontalPadding ?? 6}px`);
+        root.style.setProperty('--event-horizontal-padding', `${this.settings.eventHorizontalPadding ?? 12}px`);
+        root.style.setProperty('--dayble-complete-opacity', String(this.settings.completeOpacity ?? 1));
     }
 
     async saveSettings() {

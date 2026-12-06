@@ -73,6 +73,7 @@ export interface DaybleSettings {
     holderWidth?: number; // in pixels
     weeklyNotesHeight?: number; // in pixels
     eventCategories?: EventCategory[];
+    hiddenEventCategories?: string[]; // category ids deselected in the header filter (empty = all visible)
     preferUserColors?: boolean; // prefer user-set event colors over category colors
     eventBgOpacity?: number; // 0-1, controls background opacity
     eventBorderWidth?: number; // 0-5px, controls border thickness
@@ -82,10 +83,10 @@ export interface DaybleSettings {
     eventVerticalPadding?: number; // px, controls event vertical padding
     eventHorizontalPadding?: number; // px, controls event horizontal padding
     eventIconGap?: number; // px, space between the event icon and its text
-    colorSwatchPosition?: 'under-title' | 'under-description' | 'none'; // position of color swatches in modal
     onlyAnimateToday?: boolean;
-    completeBehavior?: 'none' | 'dim' | 'strikethrough' | 'hide' | 'color';
+    completeBehavior?: 'none' | 'strikethrough' | 'hide' | 'color';
     completeColor?: string;
+    completeOpacity?: number; // 0.1-1, opacity applied to completed events
     customSwatchesEnabled?: boolean;
     replaceDefaultSwatches?: boolean;
     swatches?: { name: string, color: string, textColor?: string }[];
@@ -103,6 +104,7 @@ export interface DaybleSettings {
     showCurrentTimeLine?: boolean;
     todayModalSplitView?: boolean;
     quickAddForNewEvents?: boolean;
+    openDailyNoteOnDateClick?: boolean;
     tooltipEnabled?: boolean;
     showCopyTextOption?: boolean;
     showCopyCalendarIcon?: boolean;
@@ -130,6 +132,9 @@ export interface DaybleSettings {
     enableFiveMinIntervals?: boolean;
     replaceHomepageWithSidecards?: boolean;
     disableTouchSupport?: boolean;
+    durationPresets?: { label: string, minutes: number }[];
+    hiddenCommands?: string[];
+    prefillStartTimeOnTodayClick?: boolean;
 }
 
 export const DEFAULT_SETTINGS: DaybleSettings = {
@@ -140,7 +145,7 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     eventDescAlign: 'center-left',
     eventTitleFontSize: 0.9,
     eventDescFontSize: 0.85,
-    timeFormat: 'system',
+    timeFormat: '12h',
     holderOpen: true,
     weeklyNotesHeight: 200,
     preferUserColors: false,
@@ -149,13 +154,13 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     eventBorderRadius: 6,
     eventBorderOpacity: 0.25,
     dayCellRadius: 8,
-    eventVerticalPadding: 9,
-    eventHorizontalPadding: 6,
+    eventVerticalPadding: 8,
+    eventHorizontalPadding: 12,
     eventIconGap: 6,
-    colorSwatchPosition: 'under-title',
     onlyAnimateToday: false,
-    completeBehavior: 'dim',
+    completeBehavior: 'none',
     completeColor: '',
+    completeOpacity: 0.6,
     customSwatchesEnabled: false,
     replaceDefaultSwatches: false,
     defaultColorsFolded: true,
@@ -170,6 +175,7 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     showCurrentTimeLine: true,
     todayModalSplitView: true,
     quickAddForNewEvents: false,
+    openDailyNoteOnDateClick: true,
     tooltipEnabled: true,
     showCopyTextOption: false,
     showCopyCalendarIcon: false,
@@ -197,6 +203,34 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     enableFiveMinIntervals: true,
     replaceHomepageWithSidecards: false,
     disableTouchSupport: false,
+    durationPresets: [
+        { label: '1m', minutes: 1 },
+        { label: '3m', minutes: 3 },
+        { label: '5m', minutes: 5 },
+        { label: '10m', minutes: 10 },
+        { label: '15m', minutes: 15 },
+        { label: '20m', minutes: 20 },
+        { label: '25m', minutes: 25 },
+        { label: '30m', minutes: 30 },
+        { label: '45m', minutes: 45 },
+        { label: '1h', minutes: 60 },
+        { label: '1h 30m', minutes: 90 },
+        { label: '2h', minutes: 120 },
+        { label: '3h', minutes: 180 },
+        { label: '4h', minutes: 240 },
+        { label: '6h', minutes: 360 },
+        { label: '8h', minutes: 480 },
+        { label: '12h', minutes: 720 },
+        { label: '1d', minutes: 1440 },
+        { label: '2d', minutes: 2880 },
+        { label: '3d', minutes: 4320 },
+        { label: '5d', minutes: 7200 },
+        { label: '7d', minutes: 10080 },
+        { label: '14d', minutes: 20160 },
+        { label: '30d', minutes: 43200 }
+    ],
+    hiddenCommands: [],
+    prefillStartTimeOnTodayClick: false,
     swatches: [
         { name: 'Red',       color: '#952237', textColor: '#e9b7c1' },
         { name: 'Orange',    color: '#ae581e', textColor: '#eec7ad' },
@@ -215,5 +249,6 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     ],
     userCustomSwatches: [],
     eventCategories: [],
+    hiddenEventCategories: [],
     triggers: []
 };

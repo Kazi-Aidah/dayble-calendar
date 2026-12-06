@@ -18,6 +18,8 @@ then assign that styling to events right from the same modal.
 
 ![](assets/modal-add-event.png)
 
+Hide a category's events from the calendar with the filter button just left of the Month/Week/… dropdown — uncheck any categories you don't want to see (all are shown by default), and use **All**/**None** to reset.
+
 
 ## Triggers
 Create triggers that match text in an event’s title or description. Triggers can automatically apply an Event Category and Event Color (from your custom color groups).
@@ -37,18 +39,17 @@ Add your own colors. Events using Category Styling can use your custom palette.
 
 You can drag to reorder colors.
 
-Or hide the color swatches in the Add Event modal and rely entirely on Category Styling.
-
-![](assets/settings-color-swatch-do-not-show.png)
+Color swatches are picked from the palette dialog in the Add Event modal, alongside the icon and category pickers.
 
 
 ## Completed Event Display
 When an event is marked complete, you can choose what happens:
 - Nothing  
-- Dim  
 - Hide  
 - Strikethrough  
 - Change Color  
+
+The Completed Events Opacity slider controls how transparent completed events appear (1.0 keeps them at full opacity).
 
 You can also set a default event color (for example: red for todo, green for complete).
 
@@ -79,7 +80,7 @@ Supports both normal and long events. When long events are stacked, the gaps bet
 Like Month view, but focused on a single week. You can enable “Weekly Notes” to add a small textarea for reminders or quick notes.
 
 ### 3 Day View
-Shows a timetable-style layout with three columns. Use the `<` `>` buttons to move between dates for precise control. The current time label appears here, and you can adjust the dim of past events from the Interface section in settings.
+Shows a timetable-style layout with three columns. Use the `<` `>` buttons to move between dates for precise control. The current time label appears here, and you can adjust the opacity of past events from the Interface section in settings.
 
 You can click on the day date to add an all day event, or just drag your normal events into the all day section.
 ![](assets/click-date.gif)

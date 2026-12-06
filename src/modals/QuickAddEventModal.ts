@@ -1,22 +1,9 @@
 import { App, Modal, Notice, moment } from 'obsidian';
 import type DaybleCalendarPlugin from '../plugin';
 import type { DaybleEvent } from '../types';
+import { DEFAULT_SETTINGS } from '../types';
 import { randomId } from '../utils';
 import StorageFolderNotSetModal from './StorageFolderNotSetModal';
-
-const DURATION_PRESETS = [
-    { label: '3m', minutes: 3 },
-    { label: '5m', minutes: 5 },
-    { label: '10m', minutes: 10 },
-    { label: '15m', minutes: 15 },
-    { label: '20m', minutes: 20 },
-    { label: '25m', minutes: 25 },
-    { label: '30m', minutes: 30 },
-    { label: '45m', minutes: 45 },
-    { label: '1h', minutes: 60 },
-    { label: '1h30m', minutes: 90 },
-    { label: '2h', minutes: 120 },
-];
 
 // matches DURATION_PRESETS labels like 1h30m :: formatDuration
 function formatDuration(totalMinutes: number): string {
@@ -192,7 +179,7 @@ export default class QuickAddEventModal extends Modal {
         // Start time row
         const timeRow = c.createDiv({ cls: 'dayble-quick-time-row' });
         timeRow.createEl('label', { text: 'Start time', cls: 'dayble-quick-label' });
-        const timeInput = createCustomTimeInput(timeRow, this.opts.startTime ?? moment().format('HH:mm'), timeFmt);
+        const timeInput = createCustomTimeInput(timeRow, this.opts.startTime ?? '', timeFmt);
 
         // Task name input
         const nameRow = c.createDiv({ cls: 'dayble-quick-name-row' });
@@ -207,10 +194,14 @@ export default class QuickAddEventModal extends Modal {
         const durRow = c.createDiv({ cls: 'dayble-quick-dur-row' });
         durRow.createEl('label', { text: 'Duration', cls: 'dayble-quick-label' });
         const selectEl = durRow.createEl('select', { cls: 'dayble-quick-dur-select' });
-        for (const preset of DURATION_PRESETS) {
+        const presets = this.plugin.settings.durationPresets ?? DEFAULT_SETTINGS.durationPresets;
+        for (const preset of presets) {
             selectEl.createEl('option', { value: String(preset.minutes), text: preset.label });
         }
-        selectEl.value = '15'; // default 15m
+        // Default to 15m when present, otherwise the first preset
+        const hasDefault = Array.from(selectEl.options).some(o => o.value === '15');
+        if (hasDefault) selectEl.value = '15';
+        else if (selectEl.options.length > 0) selectEl.value = selectEl.options[0].value;
 
         // A caller-selected time range arrives as start/end, so derive its duration
         if (this.opts.startTime && this.opts.endTime) {
@@ -218,7 +209,8 @@ export default class QuickAddEventModal extends Modal {
             let duration = toMinutes(this.opts.endTime) - toMinutes(this.opts.startTime);
             if (duration < 0) duration += 24 * 60; // range crossed midnight
             if (duration > 0) {
-                if (!DURATION_PRESETS.some(p => p.minutes === duration)) {
+                const presets = this.plugin.settings.durationPresets ?? DEFAULT_SETTINGS.durationPresets;
+                if (!presets.some(p => p.minutes === duration)) {
                     selectEl.createEl('option', { value: String(duration), text: formatDuration(duration) });
                 }
                 selectEl.value = String(duration);

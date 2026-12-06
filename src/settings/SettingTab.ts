@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting, Notice, setIcon, TFolder, Vault, DataAdapter, moment } from 'obsidian';
+import { App, PluginSettingTab, Setting, SliderComponent, Notice, setIcon, TFolder, Vault, DataAdapter, moment } from 'obsidian';
 import type { DaybleSettings, EventCategory } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
 import { chooseTextColor, randomId, addTouchDragListeners } from '../utils';
@@ -10,6 +10,8 @@ import IconPickerModal from '../modals/IconPickerModal';
 import type DaybleCalendarPlugin from '../plugin';
 import type EventStyleSettingsModal from './EventStyleSettingsModal';
 import ColorSwatchesModal from '../modals/ColorSwatchesModal';
+import DurationPresetsModal from '../modals/DurationPresetsModal';
+import CommandVisibilityModal from '../modals/CommandVisibilityModal';
 
 type EventStyleSettingsModalCtor = typeof EventStyleSettingsModal;
 
@@ -558,20 +560,6 @@ export default class DaybleSettingTab extends PluginSettingTab {
             });
 
         new Setting(containerEl)
-            .setName('Color swatch position')
-            .setDesc('Position of color swatches in event modal')
-            .addDropdown(d => {
-                d.addOption('under-title', 'Under title')
-                    .addOption('under-description', 'Under description')
-                    .addOption('none', 'Do not show')
-                    .setValue(this.plugin.settings.colorSwatchPosition ?? 'under-title')
-                    .onChange(v => {
-                        this.plugin.settings.colorSwatchPosition = v as "none" | "under-title" | "under-description" | undefined;
-                        void this.plugin.saveSettings();
-                    });
-            });
-
-        new Setting(containerEl)
             .setName('Show current time line')
             .setDesc('Show a current time indicator in day and 3-day view.')
             .addToggle(t => {
@@ -603,6 +591,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     .onChange(async v => {
                         this.plugin.settings.todayModalSplitView = v;
                         await this.plugin.saveSettings();
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
                     });
             });
 
@@ -614,6 +604,42 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     .onChange(async v => {
                         this.plugin.settings.quickAddForNewEvents = v;
                         await this.plugin.saveSettings();
+                    });
+            });
+
+        new Setting(containerEl)
+            .setName('Duration presets')
+            .setDesc('Customize the duration options shown in the event duration dropdown.')
+            .addButton(b => {
+                b.setButtonText('Edit presets')
+                    .onClick(() => {
+                        new DurationPresetsModal(this.app, this.plugin).open();
+                    });
+            });
+
+        new Setting(containerEl)
+            .setName('Prefill current time on today click')
+            .setDesc('When clicking today\'s cell to add a new event, prefill the start time with the current time.')
+            .addToggle(t => {
+                t.setValue(this.plugin.settings.prefillStartTimeOnTodayClick ?? false)
+                    .onChange(async v => {
+                        this.plugin.settings.prefillStartTimeOnTodayClick = v;
+                        await this.plugin.saveSettings();
+                        const view = this.plugin.getCalendarView();
+                        if (view) await view.render();
+                    });
+            });
+
+        new Setting(containerEl)
+            .setName('Open daily note on date click')
+            .setDesc('Clicking a date number in month or week view opens that day\'s daily note in a new tab.')
+            .addToggle(t => {
+                t.setValue(this.plugin.settings.openDailyNoteOnDateClick ?? true)
+                    .onChange(async v => {
+                        this.plugin.settings.openDailyNoteOnDateClick = v;
+                        await this.plugin.saveSettings();
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
                     });
             });
 
@@ -711,6 +737,19 @@ export default class DaybleSettingTab extends PluginSettingTab {
             imageFolderSetting.settingEl.hide();
         }
 
+        // ---- Edit commands modal ----
+        new Setting(containerEl)
+            .setName('Display commands')
+            .setDesc('Choose which plugin commands are visible in the command palette.')
+            .addButton(b => {
+                b.setButtonText('Edit commands')
+                    .onClick(() => {
+                        try {
+                            new CommandVisibilityModal(this.app, this.plugin).open();
+                        } catch (_) {}
+                    });
+            });
+
         } // end general tab
 
         if (this._activeTab === 'appearance') {
@@ -769,8 +808,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
             const borderRadius = settings.eventBorderRadius ?? 6;
             const titleAlign = settings.eventTitleAlign ?? 'center';
             const descAlign = settings.eventDescAlign ?? 'center';
-            const verticalPadding = settings.eventVerticalPadding ?? 2;
-            const horizontalPadding = settings.eventHorizontalPadding ?? 6;
+            const verticalPadding = settings.eventVerticalPadding ?? 8;
+            const horizontalPadding = settings.eventHorizontalPadding ?? 12;
             const iconGap = settings.eventIconGap ?? 6;
 
             let finalDescAlign = descAlign;
@@ -991,22 +1030,51 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     });
             });
 
-        new Setting(containerEl)
-            .setName('Icon gap')
-            .setDesc('Controls the space between the event icon and its text (0-24px)')
-            .addSlider(s => {
-                s.setLimits(0, 24, 1)
-                    .setValue(this.plugin.settings.eventIconGap ?? 6)
-                    .onChange(v => {
-                        this.plugin.settings.eventIconGap = v;
-                        void this.plugin.saveSettings().then(async () => {
-                            updateEventPreview();
-                            const view = this.plugin.getCalendarView();
-                            await view?.render();
+        // Adds a slider setting with a reset-to-default button to its right.
+        const addSliderWithReset = (
+            name: string,
+            desc: string,
+            limits: [number, number, number],
+            value: number,
+            defaultValue: number,
+            onChange: (v: number) => void | Promise<void>
+        ) => {
+            let slider: SliderComponent;
+            new Setting(containerEl)
+                .setName(name)
+                .setDesc(desc)
+                .addSlider(s => {
+                    slider = s;
+                    s.setLimits(limits[0], limits[1], limits[2])
+                        .setValue(value)
+                        .onChange(onChange)
+                        .setDynamicTooltip();
+                })
+                .addExtraButton(b => {
+                    b.setIcon('rotate-ccw')
+                        .setTooltip('Reset to default')
+                        .onClick(() => {
+                            slider.setValue(defaultValue);
+                            void onChange(defaultValue);
                         });
-                    })
-                    .setDynamicTooltip();
-            });
+                });
+        };
+
+        addSliderWithReset(
+            'Icon gap',
+            'Controls the space between the event icon and its text (0-24px)',
+            [0, 24, 1],
+            this.plugin.settings.eventIconGap ?? DEFAULT_SETTINGS.eventIconGap,
+            DEFAULT_SETTINGS.eventIconGap,
+            v => {
+                this.plugin.settings.eventIconGap = v;
+                void this.plugin.saveSettings().then(async () => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
 
         new Setting(containerEl)
             .setName('Event title alignment')
@@ -1045,154 +1113,148 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     });
             });
 
-        new Setting(containerEl)
-            .setName('Event title font size')
-            .setDesc('Font size of event titles (in em)')
-            .addSlider(s => {
-                s.setLimits(0.4, 2, 0.05)
-                    .setValue(this.plugin.settings.eventTitleFontSize ?? 0.9)
-                    .onChange(v => {
-                        this.plugin.settings.eventTitleFontSize = v;
-                        void this.plugin.saveSettings().then(() => {
-                            updateEventPreview();
-                            const view = this.plugin.getCalendarView();
-                            void view?.render();
-                        });
-                    })
-                    .setDynamicTooltip();
-            });
+        addSliderWithReset(
+            'Event title font size',
+            'Font size of event titles (in em)',
+            [0.4, 2, 0.05],
+            this.plugin.settings.eventTitleFontSize ?? DEFAULT_SETTINGS.eventTitleFontSize,
+            DEFAULT_SETTINGS.eventTitleFontSize,
+            v => {
+                this.plugin.settings.eventTitleFontSize = v;
+                void this.plugin.saveSettings().then(() => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    void view?.render();
+                });
+            }
+        );
 
-        new Setting(containerEl)
-            .setName('Event description font size')
-            .setDesc('Font size of event descriptions (in em)')
-            .addSlider(s => {
-                s.setLimits(0.4, 2, 0.05)
-                    .setValue(this.plugin.settings.eventDescFontSize ?? 0.85)
-                    .onChange(v => {
-                        this.plugin.settings.eventDescFontSize = v;
-                        void this.plugin.saveSettings().then(() => {
-                            updateEventPreview();
-                            const view = this.plugin.getCalendarView();
-                            void view?.render();
-                        });
-                    })
-                    .setDynamicTooltip();
-            });
+        addSliderWithReset(
+            'Event description font size',
+            'Font size of event descriptions (in em)',
+            [0.4, 2, 0.05],
+            this.plugin.settings.eventDescFontSize ?? DEFAULT_SETTINGS.eventDescFontSize,
+            DEFAULT_SETTINGS.eventDescFontSize,
+            v => {
+                this.plugin.settings.eventDescFontSize = v;
+                void this.plugin.saveSettings().then(() => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    void view?.render();
+                });
+            }
+        );
 
-        new Setting(containerEl)
-            .setName('Event background opacity')
-            .setDesc('Controls transparency of event backgrounds.')
-            .addSlider(s => {
-                s.setLimits(0, 1, 0.05)
-                    .setValue(this.plugin.settings.eventBgOpacity ?? 1)
-                    .onChange(v => {
-                        this.plugin.settings.eventBgOpacity = v;
-                        void this.plugin.saveSettings().then(async () => {
-                            updateEventPreview();
-                            const view = this.plugin.getCalendarView();
-                            await view?.render();
-                        });
-                    })
-                    .setDynamicTooltip();
-            });
-        new Setting(containerEl)
-            .setName('Event border thickness')
-            .setDesc('Controls event border thickness (0-5px)')
-            .addSlider(s => {
-                s.setLimits(0, 5, 0.25)
-                    .setValue(this.plugin.settings.eventBorderWidth ?? 2)
-                    .onChange(v => {
-                        this.plugin.settings.eventBorderWidth = v;
-                        void this.plugin.saveSettings().then(async () => {
-                            updateEventPreview();
-                            const view = this.plugin.getCalendarView();
-                            await view?.render();
-                        });
-                    })
-                    .setDynamicTooltip();
-            });
-        new Setting(containerEl)
-            .setName('Event border opacity')
-            .setDesc('Controls border color opacity for colored events (0-1)')
-            .addSlider(s => {
-                s.setLimits(0, 1, 0.05)
-                    .setValue(this.plugin.settings.eventBorderOpacity ?? 1)
-                    .onChange(v => {
-                        this.plugin.settings.eventBorderOpacity = v;
-                        void this.plugin.saveSettings().then(async () => {
-                            updateEventPreview();
-                            const view = this.plugin.getCalendarView();
-                            await view?.render();
-                        });
-                    })
-                    .setDynamicTooltip();
-            });
-        new Setting(containerEl)
-            .setName('Event border radius')
-            .setDesc('Controls event corner roundness (px)')
-            .addSlider(s => {
-                s.setLimits(0, 24, 1)
-                    .setValue(this.plugin.settings.eventBorderRadius ?? 6)
-                    .onChange(v => {
-                        this.plugin.settings.eventBorderRadius = v;
-                        void this.plugin.saveSettings().then(async () => {
-                            updateEventPreview();
-                            const view = this.plugin.getCalendarView();
-                            await view?.render();
-                        });
-                    })
-                    .setDynamicTooltip();
-            });
+        addSliderWithReset(
+            'Event background opacity',
+            'Controls transparency of event backgrounds.',
+            [0, 1, 0.05],
+            this.plugin.settings.eventBgOpacity ?? DEFAULT_SETTINGS.eventBgOpacity,
+            DEFAULT_SETTINGS.eventBgOpacity,
+            v => {
+                this.plugin.settings.eventBgOpacity = v;
+                void this.plugin.saveSettings().then(async () => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
 
-        new Setting(containerEl)
-            .setName('Day cell radius')
-            .setDesc('Controls day cell corner roundness (px)')
-            .addSlider(s => {
-                s.setLimits(0, 24, 1)
-                    .setValue(this.plugin.settings.dayCellRadius ?? 8)
-                    .onChange(v => {
-                        this.plugin.settings.dayCellRadius = v;
-                        void this.plugin.saveSettings().then(async () => {
-                            const view = this.plugin.getCalendarView();
-                            await view?.render();
-                        });
-                    })
-                    .setDynamicTooltip();
-            });
+        addSliderWithReset(
+            'Event border thickness',
+            'Controls event border thickness (0-5px)',
+            [0, 5, 0.25],
+            this.plugin.settings.eventBorderWidth ?? DEFAULT_SETTINGS.eventBorderWidth,
+            DEFAULT_SETTINGS.eventBorderWidth,
+            v => {
+                this.plugin.settings.eventBorderWidth = v;
+                void this.plugin.saveSettings().then(async () => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
 
-        new Setting(containerEl)
-            .setName('Event vertical padding')
-            .setDesc('Controls vertical space inside events (0-12px)')
-            .addSlider(s => {
-                s.setLimits(0, 12, 1)
-                    .setValue(this.plugin.settings.eventVerticalPadding ?? 2)
-                    .onChange(v => {
-                        this.plugin.settings.eventVerticalPadding = v;
-                        void this.plugin.saveSettings().then(async () => {
-                            updateEventPreview();
-                            const view = this.plugin.getCalendarView();
-                            await view?.render();
-                        });
-                    })
-                    .setDynamicTooltip();
-            });
+        addSliderWithReset(
+            'Event border opacity',
+            'Controls border color opacity for colored events (0-1)',
+            [0, 1, 0.05],
+            this.plugin.settings.eventBorderOpacity ?? DEFAULT_SETTINGS.eventBorderOpacity,
+            DEFAULT_SETTINGS.eventBorderOpacity,
+            v => {
+                this.plugin.settings.eventBorderOpacity = v;
+                void this.plugin.saveSettings().then(async () => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
 
-        new Setting(containerEl)
-            .setName('Event horizontal padding')
-            .setDesc('Controls horizontal space inside events (0-24px)')
-            .addSlider(s => {
-                s.setLimits(0, 24, 1)
-                    .setValue(this.plugin.settings.eventHorizontalPadding ?? 6)
-                    .onChange(v => {
-                        this.plugin.settings.eventHorizontalPadding = v;
-                        void this.plugin.saveSettings().then(async () => {
-                            updateEventPreview();
-                            const view = this.plugin.getCalendarView();
-                            await view?.render();
-                        });
-                    })
-                    .setDynamicTooltip();
-            });
+        addSliderWithReset(
+            'Event border radius',
+            'Controls event corner roundness (px)',
+            [0, 24, 1],
+            this.plugin.settings.eventBorderRadius ?? DEFAULT_SETTINGS.eventBorderRadius,
+            DEFAULT_SETTINGS.eventBorderRadius,
+            v => {
+                this.plugin.settings.eventBorderRadius = v;
+                void this.plugin.saveSettings().then(async () => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
+
+        addSliderWithReset(
+            'Day cell radius',
+            'Controls day cell corner roundness (px)',
+            [0, 24, 1],
+            this.plugin.settings.dayCellRadius ?? DEFAULT_SETTINGS.dayCellRadius,
+            DEFAULT_SETTINGS.dayCellRadius,
+            v => {
+                this.plugin.settings.dayCellRadius = v;
+                void this.plugin.saveSettings().then(async () => {
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
+
+        addSliderWithReset(
+            'Event vertical padding',
+            'Controls vertical space inside events (0-12px)',
+            [0, 12, 1],
+            this.plugin.settings.eventVerticalPadding ?? DEFAULT_SETTINGS.eventVerticalPadding,
+            DEFAULT_SETTINGS.eventVerticalPadding,
+            v => {
+                this.plugin.settings.eventVerticalPadding = v;
+                void this.plugin.saveSettings().then(async () => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
+
+        addSliderWithReset(
+            'Event horizontal padding',
+            'Controls horizontal space inside events (0-24px)',
+            [0, 24, 1],
+            this.plugin.settings.eventHorizontalPadding ?? DEFAULT_SETTINGS.eventHorizontalPadding,
+            DEFAULT_SETTINGS.eventHorizontalPadding,
+            v => {
+                this.plugin.settings.eventHorizontalPadding = v;
+                void this.plugin.saveSettings().then(async () => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
 
         new Setting(containerEl)
             .setName('Max day cell height (px)')
@@ -1230,18 +1292,19 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 (t.inputEl).min = '0';
             });
 
+        new Setting(containerEl).setName('Completed Events').setHeading();
+
         new Setting(containerEl)
             .setName('Completed event display')
             .setDesc('How completed events appear. When set to hide, the show/hide completed events command toggles them without changing this setting.')
             .addDropdown(d => {
                 d.addOption('none', 'No change')
-                    .addOption('dim', 'Dim')
                     .addOption('strikethrough', 'Strikethrough')
                     .addOption('hide', 'Hide')
                     .addOption('color', 'Change color')
                     .setValue(this.plugin.settings.completeBehavior ?? 'none')
                     .onChange(v => {
-                        this.plugin.settings.completeBehavior = v as "none" | "hide" | "dim" | "strikethrough" | "color" | undefined;
+                        this.plugin.settings.completeBehavior = v as "none" | "hide" | "strikethrough" | "color" | undefined;
                         this.display(); // Refresh to show/hide color dropdown
                         void this.plugin.saveSettings().then(async () => {
                             const view = this.plugin.getCalendarView();
@@ -1249,6 +1312,20 @@ export default class DaybleSettingTab extends PluginSettingTab {
                         });
                     });
             });
+
+        addSliderWithReset(
+            'Completed Events Opacity',
+            'Set the opacity for completed events. Set to 1.0 to disable dimming.',
+            [0.1, 1, 0.05],
+            typeof this.plugin.settings.completeOpacity === 'number' ? this.plugin.settings.completeOpacity : DEFAULT_SETTINGS.completeOpacity,
+            DEFAULT_SETTINGS.completeOpacity,
+            async v => {
+                this.plugin.settings.completeOpacity = v;
+                await this.plugin.saveSettings();
+                const view = this.plugin.getCalendarView();
+                await view?.render();
+            }
+        );
 
         if (this.plugin.settings.completeBehavior === 'color') {
             new Setting(containerEl)
@@ -1351,20 +1428,19 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     });
             });
 
-        new Setting(containerEl)
-            .setName('Dim past events opacity')
-            .setDesc('Set the opacity for past events and day numbers. Set to 1.0 to disable dimming.')
-            .addSlider(s => {
-                s.setLimits(0.1, 1, 0.05)
-                    .setValue(typeof this.plugin.settings.dimPastEvents === 'number' ? this.plugin.settings.dimPastEvents : 0.75)
-                    .setDynamicTooltip()
-                    .onChange(async v => {
-                        this.plugin.settings.dimPastEvents = v;
-                        await this.plugin.saveSettings();
-                        const view = this.plugin.getCalendarView();
-                        await view?.render();
-                    });
-            });
+        addSliderWithReset(
+            'Past Events Opacity',
+            'Set the opacity for past events and day numbers. Set to 1.0 to disable dimming.',
+            [0.1, 1, 0.05],
+            typeof this.plugin.settings.dimPastEvents === 'number' ? this.plugin.settings.dimPastEvents : DEFAULT_SETTINGS.dimPastEvents,
+            DEFAULT_SETTINGS.dimPastEvents,
+            async v => {
+                this.plugin.settings.dimPastEvents = v;
+                await this.plugin.saveSettings();
+                const view = this.plugin.getCalendarView();
+                await view?.render();
+            }
+        );
 
         } // end appearance tab
 

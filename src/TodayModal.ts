@@ -38,6 +38,8 @@ export default class TodayModal extends Modal {
     scroller: HTMLElement;
     currentTimeInterval?: number;
     lastCurrentEventId?: string;
+    /** Bounded retries while waiting for grid layout before positioning events. */
+    _renderEventsRetries = 0;
 
     constructor(app: App, date: string | string[], events: DaybleEvent[], view?: DaybleCalendarView) {
         super(app);
@@ -327,6 +329,7 @@ export default class TodayModal extends Modal {
 
         if (!isMulti) {
             const allDayEvents = (this.events || []).filter((e: DaybleEvent) => {
+                if (this.view && !this.view.isEventVisible(e)) return false;
                 let isToday = (e.date === primaryDate) || (e.startDate === primaryDate) ||
                                 (e.startDate && e.endDate && primaryDate >= e.startDate && primaryDate <= e.endDate);
                 if (isToday && e.time && e.startDate && e.endDate && primaryDate === e.endDate) {
@@ -479,7 +482,11 @@ export default class TodayModal extends Modal {
             if (this.currentTimeInterval) activeClearInterval(this.currentTimeInterval);
             this.currentTimeInterval = activeSetInterval(() => this.renderCurrentTimeLine(), 60000);
             requestAnimationFrame(() => this.renderCurrentTimeLine());
-            const timeLineObs = new ResizeObserver(() => this.renderCurrentTimeLine());
+            // Event positions depend on measured row heights, so re-position
+            // them together with the time line when the grid size settles.
+            // (Rebuilding the absolutely-positioned items cannot resize the
+            // grid, so this observer cannot loop on itself.)
+            const timeLineObs = new ResizeObserver(() => { this.renderCurrentTimeLine(); this.renderEvents(); });
             timeLineObs.observe(gridContainer);
             if (!this._dayMode3ROs) this._dayMode3ROs = [];
             this._dayMode3ROs.push(timeLineObs);
@@ -1111,7 +1118,9 @@ export default class TodayModal extends Modal {
             }
             const dates = Array.isArray(this.date) ? (this.date) : [this.date];
             const targetDate = dates[info.dayIdx] || dates[0];
-            const startTotalMin = info.n * info.stepMin;
+            // In split single-day mode the afternoon grid reports steps
+            // relative to noon, so shift them back to absolute minutes.
+            const startTotalMin = (info.isAfternoon ? 12 * 60 : 0) + info.n * info.stepMin;
             const newH = Math.floor(startTotalMin / 60);
             const newM = startTotalMin % 60;
             const durationMin = this.dragDuration || 30;
@@ -1289,6 +1298,23 @@ export default class TodayModal extends Modal {
         const gridContainer = this.gridContainer;
         const overlay = this.overlay;
         if (!gridContainer || !overlay) return;
+
+        // Positioning from zero-size cells stacks every segment at the top, so
+        // an AM-to-PM event ends up hidden behind its morning part until the
+        // next render. Wait for layout instead (bounded retries so a hidden
+        // container can never spin forever).
+        const firstCell = gridContainer.querySelector('.dayble-focus-cell') as HTMLElement | null;
+        if (firstCell) {
+            const rect = firstCell.getBoundingClientRect();
+            if (rect.height === 0 || rect.width === 0) {
+                if (this._renderEventsRetries < 10) {
+                    this._renderEventsRetries++;
+                    requestAnimationFrame(() => this.renderEvents());
+                }
+                return;
+            }
+        }
+        this._renderEventsRetries = 0;
         overlay.empty();
 
         const isMulti = Array.isArray(this.date);
@@ -1652,7 +1678,8 @@ export default class TodayModal extends Modal {
 
                                 const dates2 = Array.isArray(this.date) ? this.date : [this.date];
                                 const targetDate = dates2[info.dayIdx] || dates2[0];
-                                const startTotalMin = info.n * info.stepMin;
+                                // Same noon-relative adjustment as mouse drop above.
+                                const startTotalMin = (info.isAfternoon ? 12 * 60 : 0) + info.n * info.stepMin;
                                 const newH = Math.floor(startTotalMin / 60);
                                 const newM = startTotalMin % 60;
                                 const durationMin2 = this.dragDuration || 30;

@@ -1,12 +1,13 @@
-import { App, Modal, Notice, setIcon, setTooltip } from 'obsidian';
+import { App, Modal, Notice, moment, setIcon, setTooltip } from 'obsidian';
 import type DaybleCalendarPlugin from './plugin';
 import type { DaybleEvent, EventCategory, EventRecurrence } from './types';
+import { DEFAULT_SETTINGS } from './types';
 import { resolveNoteFile } from './utils';
 import EventRepeatModal from './EventRepeatModal';
+import EventPaletteModal from './modals/EventPaletteModal';
 
 export default class EventModal extends Modal {
     plugin: DaybleCalendarPlugin;
-    categories: EventCategory[] = [];
     ev?: DaybleEvent;
     date?: string;
     endDate?: string;
@@ -14,12 +15,11 @@ export default class EventModal extends Modal {
     defaultEndTime?: string;
     onSubmit: (ev: Partial<DaybleEvent>) => Promise<void>;
     onDelete: () => Promise<void>;
-    onPickIcon: () => Promise<void>;
     icon?: string;
-    iconBtnEl?: HTMLButtonElement;
     selectedColor?: string;
     selectedTextColor?: string;
     selectedColorName?: string;
+    selectedCategoryId?: string;
     isPinned: boolean = false;
     selectedLayout?: string;
     recurrence: EventRecurrence = { type: 'none' };
@@ -34,8 +34,7 @@ export default class EventModal extends Modal {
         defaultStartTime: string | undefined,
         defaultEndTime: string | undefined,
         onSubmit: (ev: Partial<DaybleEvent>) => Promise<void>,
-        onDelete: () => Promise<void>,
-        onPickIcon: () => Promise<void>
+        onDelete: () => Promise<void>
     ) {
         super(app);
         this.plugin = plugin;
@@ -46,17 +45,15 @@ export default class EventModal extends Modal {
         this.defaultEndTime = defaultEndTime;
         this.onSubmit = onSubmit;
         this.onDelete = onDelete;
-        this.onPickIcon = onPickIcon;
         this.icon = ev?.icon;
         this.selectedColor = ev?.color;
         this.selectedTextColor = ev?.textColor;
         this.selectedColorName = ev?.colorName;
+        this.selectedCategoryId = ev?.categoryId;
         this.isPinned = ev?.pinned ?? false;
         this.selectedLayout = ev?.settings?.layout;
         this.recurrence = ev?.recurrence || { type: 'none' };
     }
-
-    setIcon(icon: string) { this.icon = icon; if (this.iconBtnEl) setIcon(this.iconBtnEl, icon || 'plus'); }
 
     getRecurrenceText(rec: EventRecurrence): string {
         if (!rec || rec.type === 'none') return 'Never Repeat';
@@ -84,7 +81,7 @@ export default class EventModal extends Modal {
         return text || 'Never Repeat';
     }
 
-    createCustomTimeInput(parent: HTMLElement, initialValue: string, format: '12h' | '24h') {
+    createCustomTimeInput(parent: HTMLElement, initialValue: string, format: '12h' | '24h', onChange?: () => void) {
         const wrap = parent.createDiv({ cls: 'dayble-custom-time-input' });
 
         const hInput = wrap.createEl('input', { type: 'text', cls: 'dayble-time-segment', attr: { maxlength: '2', placeholder: '00' } });
@@ -146,6 +143,7 @@ export default class EventModal extends Modal {
                 }
             };
             el.onblur = () => {
+                if (onChange) onChange();
                 if (el.value === '') return;
                 let v = parseInt(el.value, 10);
                 if (isNaN(v)) v = min;
@@ -185,6 +183,7 @@ export default class EventModal extends Modal {
                 if (!ampmInput) return;
                 ampmInput.value = ampmInput.value === 'AM' ? 'PM' : 'AM';
                 ampmInput.select();
+                if (onChange) onChange();
             };
             ampmInput.onkeydown = (e) => {
                 if (!ampmInput) return;
@@ -193,16 +192,19 @@ export default class EventModal extends Modal {
                     e.preventDefault();
                     ampmInput.value = ampmInput.value === 'AM' ? 'PM' : 'AM';
                     ampmInput?.select();
+                    if (onChange) onChange();
                 }
                 if (e.key.toLowerCase() === 'a') {
                     e.preventDefault();
                     ampmInput.value = 'AM';
                     ampmInput?.select();
+                    if (onChange) onChange();
                 }
                 if (e.key.toLowerCase() === 'p') {
                     e.preventDefault();
                     ampmInput.value = 'PM';
                     ampmInput?.select();
+                    if (onChange) onChange();
                 }
             };
         }
@@ -219,13 +221,74 @@ export default class EventModal extends Modal {
         c.addClass('db-modal');
         heading.addClass('db-modal-title');
         heading.textContent = this.ev ? 'Edit event' : 'Add new event';
+
+        // Row 1: palette (icon + colors + category) · title · pin
         const row1 = c.createDiv({ cls: 'dayble-modal-row' });
         row1.addClass('db-modal-row');
-        const iconBtn = row1.createEl('button', { cls: 'dayble-btn dayble-icon-add' });
-        iconBtn.addClass('db-btn');
-        setIcon(iconBtn, this.icon ?? 'plus');
-        iconBtn.onclick = () => this.onPickIcon();
-        this.iconBtnEl = iconBtn;
+        const paletteBtn = row1.createEl('button', { cls: 'dayble-btn dayble-palette-btn' });
+        paletteBtn.addClass('db-btn');
+        setIcon(paletteBtn, this.icon || 'palette');
+        setTooltip(paletteBtn, 'Event appearance');
+        paletteBtn.onclick = () => {
+            new EventPaletteModal(this.app, this.plugin, {
+                icon: this.icon,
+                selectedColor: this.selectedColor,
+                selectedTextColor: this.selectedTextColor,
+                selectedColorName: this.selectedColorName,
+                categoryId: this.selectedCategoryId
+            }, (result) => {
+                this.icon = result.icon;
+                this.selectedColor = result.selectedColor;
+                this.selectedTextColor = result.selectedTextColor;
+                this.selectedColorName = result.selectedColorName;
+                this.selectedCategoryId = result.categoryId;
+                applyPaletteBtnStyle();
+            }).open();
+        };
+
+        // Reflect the event's color / icon / effect on the row-1 palette button
+        const paletteEffectClasses: string[] = [];
+        const applyPaletteBtnStyle = () => {
+            const cat = this.selectedCategoryId
+                ? this.plugin.settings.eventCategories?.find((c: EventCategory) => c.id === this.selectedCategoryId)
+                : undefined;
+
+            // Resolve effective icon: direct > category > default
+            setIcon(paletteBtn, this.icon || cat?.icon || 'palette');
+
+            // Resolve effective colors: direct > swatch (via colorName) > category
+            let bgColor = this.selectedColor;
+            let textColor = this.selectedTextColor;
+
+            if (!bgColor && this.selectedColorName) {
+                const allSwatches = [
+                    ...(this.plugin.settings.swatches || []),
+                    ...(this.plugin.settings.userCustomSwatches || [])
+                ];
+                const swatch = allSwatches.find(
+                    (s: { name: string; color: string; textColor?: string }) =>
+                        (s.name || '').toLowerCase() === this.selectedColorName.toLowerCase()
+                );
+                if (swatch) {
+                    bgColor = swatch.color;
+                    if (!textColor) textColor = swatch.textColor;
+                }
+            }
+            if (!bgColor && cat?.bgColor) bgColor = cat.bgColor;
+            if (!textColor && cat?.textColor) textColor = cat.textColor;
+
+            if (bgColor) paletteBtn.setCssProps({ 'background-color': bgColor });
+            else paletteBtn.setCssProps({ 'background-color': '' });
+            if (textColor) paletteBtn.setCssProps({ 'color': textColor });
+            else paletteBtn.setCssProps({ 'color': '' });
+
+            paletteEffectClasses.forEach(cls => paletteBtn.removeClass(cls));
+            paletteEffectClasses.length = 0;
+            if (cat?.effect) { paletteBtn.addClass(`dayble-effect-${cat.effect}`); paletteEffectClasses.push(`dayble-effect-${cat.effect}`); }
+            if (cat?.animation) { paletteBtn.addClass(`dayble-anim-${cat.animation}`); paletteEffectClasses.push(`dayble-anim-${cat.animation}`); }
+            if (cat?.animation2) { paletteBtn.addClass(`dayble-anim-${cat.animation2}`); paletteEffectClasses.push(`dayble-anim-${cat.animation2}`); }
+        };
+        applyPaletteBtnStyle();
         const titleInput = row1.createEl('input', { type: 'text', cls: 'dayble-input', attr: { placeholder: 'Event title', autofocus: 'true' } });
         titleInput.addClass('db-input');
         titleInput.value = this.ev?.title ?? '';
@@ -334,122 +397,174 @@ export default class EventModal extends Modal {
             else if (e.key === 'Escape') { e.preventDefault(); closeSuggestions(); }
         };
         document.addEventListener('keydown', this._suggestionKeydownHandler as EventListener, { capture: true });
-        titleInput.oninput = () => { showSuggestionsFor(titleInput); };
+        titleInput.oninput = () => { showSuggestionsFor(titleInput); applyAutoCategoryFromText(); };
 
-        // Create color swatch row (will be positioned based on setting)
-        const createColorRow = () => {
-            const colorRow = c.createDiv({ cls: 'dayble-modal-row dayble-color-swatches-row' });
-            colorRow.addClass('db-modal-row');
-
-            const swatchesContainer = colorRow.createDiv({ cls: 'dayble-color-swatches' });
-            swatchesContainer.addClass('db-color-swatches');
-            const defaultSwatch = swatchesContainer.createEl('button', { cls: 'dayble-color-swatch dayble-color-swatch-none' });
-            defaultSwatch.addClass('db-color-swatch');
-            defaultSwatch.title = 'None (default)';
-            defaultSwatch.onclick = () => {
-                this.selectedColor = undefined;
-                this.selectedTextColor = undefined;
-                this.selectedColorName = undefined;
-                document.querySelectorAll('.dayble-color-swatch').forEach(s => s.removeClass('dayble-color-swatch-selected'));
-                defaultSwatch.addClass('dayble-color-swatch-selected');
-            };
-            if (!this.selectedColor && !this.selectedColorName) defaultSwatch.addClass('dayble-color-swatch-selected');
-
-            const settings = this.plugin.settings;
-            const builtSwatches = (settings?.swatches ?? []).map((s: { name: string, color: string, textColor?: string }) => ({ name: s.name, color: s.color, textColor: s.textColor }));
-            const customSwatches = (settings?.userCustomSwatches ?? []).map((s: { name: string, color: string, textColor?: string }, idx: number) => ({ name: s.name || `custom-${idx}`, color: s.color, textColor: s.textColor }));
-            const swatches: Array<{ name: string, color: string, textColor?: string }> = builtSwatches.concat(customSwatches);
-
-            swatches.forEach(({ name, color, textColor }) => {
-                const swatch = swatchesContainer.createEl('button', { cls: 'dayble-color-swatch' });
-                swatch.addClass('db-color-swatch');
-                swatch.setCssProps({
-                    'background-color': color,
-                    'border-color': color
-                });
-                swatch.title = name || color;
-                swatch.onclick = () => {
-                    this.selectedColor = undefined;
-                    this.selectedTextColor = undefined;
-                    this.selectedColorName = name;
-                    document.querySelectorAll('.dayble-color-swatch').forEach(s => s.removeClass('dayble-color-swatch-selected'));
-                    swatch.addClass('dayble-color-swatch-selected');
-                };
-                if (this.selectedColorName === name || (this.selectedColor === color && !this.selectedColorName)) swatch.addClass('dayble-color-swatch-selected');
-            });
-            return colorRow;
-        };
-
-        // Add color swatches under title if setting says so
-        const colorSwatchPos = this.plugin.settings.colorSwatchPosition ?? 'under-title';
-        if (colorSwatchPos === 'under-title') {
-            createColorRow();
-        }
-
-        const ruleRow = c.createDiv({ cls: 'dayble-modal-row dayble-modal-row-center' });
-        ruleRow.addClass('db-modal-row');
-        let selectedCategoryId = this.ev?.categoryId;
-        const categorySelect = ruleRow.createEl('select', { cls: 'dayble-input dayble-category-select' });
-        categorySelect.addClass('db-select');
-        const emptyOpt = categorySelect.createEl('option'); emptyOpt.value = ''; emptyOpt.text = 'Choose category';
-        const categories = this.plugin.settings.eventCategories || [];
-        categories.forEach((cat: EventCategory) => { const opt = categorySelect.createEl('option'); opt.value = cat.id; opt.text = cat.name; });
-        categorySelect.value = selectedCategoryId ?? '';
-
-        categorySelect.onchange = () => {
-            selectedCategoryId = categorySelect.value || undefined;
-        };
-
-        // Date row (above times)
-        const rowDate = c.createDiv({ cls: 'dayble-modal-row dayble-modal-row-center' });
-        rowDate.addClass('db-modal-row');
-
-        rowDate.createSpan({ text: 'Start:', cls: 'dayble-modal-label' });
-        const startDate = rowDate.createEl('input', { type: 'date', cls: 'dayble-input' });
-        startDate.addClass('db-input');
-        (startDate as unknown).setCssProps({ 'margin-right': '6px !important' });
-        startDate.value = this.ev?.date ?? this.ev?.startDate ?? this.date ?? '';
-
-        rowDate.createSpan({ text: 'End:', cls: 'dayble-modal-label' });
-        // End date in same row
-        const endDateInput = rowDate.createEl('input', { type: 'date', cls: 'dayble-input' });
-        endDateInput.addClass('db-input');
-        endDateInput.value = this.ev?.endDate ?? this.endDate ?? startDate.value;
-
-        // Time row (start and end on same row)
-        const rowTime = c.createDiv({ cls: 'dayble-modal-row' });
-        rowTime.addClass('db-modal-row');
-
-        const timeFmt = this.plugin.getTimeFormat();
-        const startVal = this.ev?.time?.split('-')[0] ?? (this.defaultStartTime ?? '');
-        const endVal = this.ev?.time?.split('-')[1] ?? (this.defaultEndTime ?? '');
-
-        const customStart = this.createCustomTimeInput(rowTime, startVal, timeFmt);
-        const customEnd = this.createCustomTimeInput(rowTime, endVal, timeFmt);
-
-        const repeatBtn = c.createEl('button', { cls: 'dayble-btn dayble-repeat-btn' });
-        repeatBtn.addClass('db-btn');
-        setIcon(repeatBtn, 'refresh-cw');
-        repeatBtn.createSpan({ text: this.getRecurrenceText(this.recurrence), cls: 'dayble-repeat-btn-text' });
-
-        repeatBtn.onclick = (e) => {
-            e.preventDefault();
-            new EventRepeatModal(this.app, this.recurrence, startDate.value, (newRec) => {
-                this.recurrence = newRec;
-                (repeatBtn.querySelector('.dayble-repeat-btn-text')).textContent = this.getRecurrenceText(newRec);
-            }).open();
-        };
-
+        // Row 2: description
         const descInput = c.createEl('textarea', { cls: 'dayble-textarea', attr: { placeholder: 'Description' } });
         descInput.addClass('db-textarea');
         descInput.value = this.ev?.description ?? '';
+        descInput.oninput = () => { showSuggestionsFor(descInput); applyAutoCategoryFromText(); };
 
-        descInput.oninput = () => { showSuggestionsFor(descInput); };
+        // Auto-apply category styling from triggers as the title/description is typed
+        const applyAutoCategoryFromText = () => {
+            const text = `${titleInput.value} ${descInput.value}`.trim();
+            if (!text || !this.plugin.settings.triggers?.length) return;
+            const fullText = text.toLowerCase();
+            for (const trigger of this.plugin.settings.triggers) {
+                const patterns = (trigger.pattern || '').split(',').map(p => p.trim().toLowerCase()).filter(p => p.length > 0);
+                if (patterns.some(p => fullText.includes(p))) {
+                    const category = this.plugin.settings.eventCategories?.find((c: EventCategory) => c.id === trigger.categoryId);
+                    if (category) {
+                        this.selectedCategoryId = category.id;
+                        // Only take direct trigger values here; applyPaletteBtnStyle()
+                        // resolves the proper priority: direct > swatch/colorName > category.
+                        this.icon = trigger.icon || undefined;
+                        this.selectedColor = trigger.color || undefined;
+                        this.selectedTextColor = trigger.textColor || undefined;
+                        this.selectedColorName = trigger.colorName || undefined;
+                        applyPaletteBtnStyle();
+                        return;
+                    }
+                }
+            }
+        };
 
-        // Add color swatches under description if setting says so
-        if (colorSwatchPos === 'under-description') {
-            createColorRow();
-        }
+        // Row 3: start/end on the left, duration/repeat on the right
+        const grid = c.createDiv({ cls: 'dayble-modal-grid' });
+        const leftCol = grid.createDiv({ cls: 'dayble-modal-col' });
+        const rightCol = grid.createDiv({ cls: 'dayble-modal-col' });
+
+        // Duration state: the dropdown drives the end fields until they are edited by hand
+        let durationSelect: HTMLSelectElement;
+        let durationActive = false;
+        let appliedEndDate = '';
+        let appliedEndTime = '';
+
+        const releaseDuration = () => {
+            durationActive = false;
+            durationSelect.value = '';
+        };
+
+        const checkEndEdited = () => {
+            if (!durationActive) return;
+            if (endDateInput.value !== appliedEndDate || customEnd.getValue() !== appliedEndTime) releaseDuration();
+        };
+
+        const applyDuration = () => {
+            const minutes = parseInt(durationSelect.value, 10);
+            const startTime = customStart.getValue();
+            if (!startTime || isNaN(minutes)) return;
+            const startMoment = moment(`${startDate.value} ${startTime}`, 'YYYY-MM-DD HH:mm');
+            if (!startMoment.isValid()) return;
+            const wholeDays = minutes / 1440;
+            const endMoment = Number.isInteger(wholeDays)
+                ? startMoment.clone().add(wholeDays, 'days')
+                : startMoment.clone().add(minutes, 'minutes');
+            appliedEndDate = endMoment.format('YYYY-MM-DD');
+            appliedEndTime = endMoment.format('HH:mm');
+            durationActive = true;
+            endDateInput.value = appliedEndDate;
+            customEnd.setValue(appliedEndTime);
+        };
+
+        const syncDurationState = () => {
+            const ready = !!customStart.getValue() && !!startDate.value;
+            durationSelect.disabled = !ready;
+            if (!ready) releaseDuration();
+        };
+
+        const onStartTimeChange = () => {
+            syncDurationState();
+            if (durationActive && durationSelect.value) applyDuration();
+        };
+
+        // Start: date + time
+        const startGroup = leftCol.createDiv({ cls: 'dayble-modal-field' });
+        startGroup.createSpan({ text: 'Start', cls: 'dayble-modal-label' });
+        const startRow = startGroup.createDiv({ cls: 'dayble-modal-row' });
+        startRow.addClass('db-modal-row');
+        const startDate = startRow.createEl('input', { type: 'date', cls: 'dayble-input' });
+        startDate.addClass('db-input');
+        startDate.value = this.ev?.date ?? this.ev?.startDate ?? this.date ?? '';
+        startDate.onchange = onStartTimeChange;
+
+        const timeFmt = this.plugin.getTimeFormat();
+        const startVal = this.ev?.time?.split('-')[0] ?? (this.defaultStartTime ?? '');
+        const customStart = this.createCustomTimeInput(startRow, startVal, timeFmt, onStartTimeChange);
+
+        // End: date + time
+        const endGroup = leftCol.createDiv({ cls: 'dayble-modal-field' });
+        endGroup.createSpan({ text: 'End', cls: 'dayble-modal-label' });
+        const endRow = endGroup.createDiv({ cls: 'dayble-modal-row' });
+        endRow.addClass('db-modal-row');
+        const endDateInput = endRow.createEl('input', { type: 'date', cls: 'dayble-input' });
+        endDateInput.addClass('db-input');
+        endDateInput.value = this.ev?.endDate ?? this.endDate ?? startDate.value;
+        endDateInput.onchange = checkEndEdited;
+
+        const endVal = this.ev?.time?.split('-')[1] ?? (this.defaultEndTime ?? '');
+        const customEnd = this.createCustomTimeInput(endRow, endVal, timeFmt, checkEndEdited);
+
+        // Duration: a preset length, or Custom while the end fields are set by hand
+        const durGroup = rightCol.createDiv({ cls: 'dayble-modal-field' });
+        durGroup.createSpan({ text: 'Duration', cls: 'dayble-modal-label' });
+        durationSelect = durGroup.createEl('select', { cls: 'dayble-input' });
+        durationSelect.addClass('db-select');
+        durationSelect.createEl('option', { value: '', text: 'Custom' });
+        const presets = this.plugin.settings.durationPresets ?? DEFAULT_SETTINGS.durationPresets;
+        presets.forEach(preset => {
+            durationSelect.createEl('option', { value: String(preset.minutes), text: preset.label });
+        });
+        durationSelect.onchange = () => {
+            if (durationSelect.value) applyDuration();
+            else releaseDuration();
+        };
+
+        // Repeat: opens the existing repeat editor
+        const repeatGroup = rightCol.createDiv({ cls: 'dayble-modal-field' });
+        repeatGroup.createSpan({ text: 'Repeat', cls: 'dayble-modal-label' });
+        const repeatSelect = repeatGroup.createEl('select', { cls: 'dayble-input dayble-repeat-select' });
+        repeatSelect.addClass('db-select');
+
+        const repeatTypeOptions: Array<{ value: string, label: string }> = [
+            { value: 'none', label: 'Never Repeat' },
+            { value: 'daily', label: 'Repeat everyday' },
+            { value: 'weekly', label: 'Repeat weekly' },
+            { value: 'monthly', label: 'Repeat monthly' },
+            { value: 'yearly', label: 'Repeat yearly' },
+        ];
+
+        const renderRepeatSelect = () => {
+            repeatSelect.empty();
+            const isActive = this.recurrence.type !== 'none';
+            if (isActive) repeatSelect.createEl('option', { value: 'active', text: this.getRecurrenceText(this.recurrence) });
+            repeatTypeOptions.forEach(opt => {
+                repeatSelect.createEl('option', { value: opt.value, text: opt.label });
+            });
+            repeatSelect.value = isActive ? 'active' : 'none';
+        };
+        renderRepeatSelect();
+
+        repeatSelect.onchange = () => {
+            const value = repeatSelect.value;
+            if (value === 'active') return;
+            if (value === 'none') {
+                this.recurrence = { type: 'none' };
+                renderRepeatSelect();
+                return;
+            }
+            const preset: EventRecurrence = { ...this.recurrence, type: value as EventRecurrence['type'] };
+            new EventRepeatModal(
+                this.app,
+                preset,
+                startDate.value || this.date || '',
+                (newRec) => { this.recurrence = newRec; renderRepeatSelect(); },
+                () => { renderRepeatSelect(); }
+            ).open();
+        };
+
+        // A duration can only be derived once a start time exists
+        syncDurationState();
 
         const footer = c.createDiv({ cls: 'dayble-modal-footer' });
         footer.addClass('db-modal-footer');
@@ -458,6 +573,7 @@ export default class EventModal extends Modal {
         if (this.ev) {
             const del = footer.createEl('button', { cls: 'dayble-btn dayble-delete' });
             del.addClass('db-btn');
+            del.addClass('mod-warning');
             setIcon(del, 'trash-2');
             // Close first so a follow-up confirmation modal doesn't stack on top of this one
             del.onclick = async () => { this.close(); await this.onDelete(); };
@@ -479,7 +595,7 @@ export default class EventModal extends Modal {
                 description: descInput.value,
                 icon: this.icon,
                 pinned: this.isPinned,
-                categoryId: selectedCategoryId,
+                categoryId: this.selectedCategoryId,
                 color: this.selectedColor,
                 textColor: this.selectedTextColor,
                 colorName: this.selectedColorName,

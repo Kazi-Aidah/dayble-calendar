@@ -176,8 +176,8 @@ export default class EventStyleSettingsModal extends Modal {
             const borderRadius = settings.eventBorderRadius ?? 6;
             const titleAlign = settings.eventTitleAlign ?? 'center';
             const descAlign = settings.eventDescAlign ?? 'center';
-            const verticalPadding = settings.eventVerticalPadding ?? 2;
-            const horizontalPadding = settings.eventHorizontalPadding ?? 6;
+            const verticalPadding = settings.eventVerticalPadding ?? 8;
+            const horizontalPadding = settings.eventHorizontalPadding ?? 12;
             const iconGap = settings.eventIconGap ?? 6;
 
             let finalDescAlign = descAlign;
