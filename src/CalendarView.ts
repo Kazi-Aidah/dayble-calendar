@@ -3465,10 +3465,14 @@ export default class DaybleCalendarView extends ItemView {
         const pin = (el: HTMLElement, prop: string, value: string) => el.style.setProperty(prop, value, 'important');
         const gapPx = `${this.plugin.settings.eventIconGap ?? 6}px`;
 
-        if (place === 'left' || place === 'right') {
+        if (place.startsWith('left') || place.startsWith('right')) {
             // DOM order picks the side; the text block shrinks so aligned titles stay inside the card
             pin(item, 'flex-direction', 'row');
             pin(item, 'justify-content', 'flex-start');
+            // Vertical icon alignment (top / center / bottom) is owned here in JS: the stylesheet
+            // hardcodes align-items: center for every event, and an inline !important beats it.
+            pin(item, 'align-items',
+                place.endsWith('-top') ? 'flex-start' : place.endsWith('-bottom') ? 'flex-end' : 'center');
             pin(item, 'gap', gapPx);
             pin(iconEl, 'order', '0');
             pin(iconEl, 'flex-shrink', '0');
@@ -3512,8 +3516,8 @@ export default class DaybleCalendarView extends ItemView {
         
         const isAllDaySection = isAllDay;
 
-        let titleAlign = eventSettings.titleAlign || globalSettings.eventTitleAlign || 'center';
-        let descAlign = eventSettings.descAlign || globalSettings.eventDescAlign || 'center';
+        let titleAlign = eventSettings.titleAlign || globalSettings.eventTitleAlign || 'left';
+        let descAlign = eventSettings.descAlign || globalSettings.eventDescAlign || 'left';
 
         // Agenda override: Force center ALWAYS
         if (isAgenda) {
@@ -3527,15 +3531,8 @@ export default class DaybleCalendarView extends ItemView {
             descAlign = 'left';
         }
 
-        const isCenterLeftMode = titleAlign === 'center-left' && descAlign === 'center-left';
-
         // Strip '-left' for actual alignment classes
-        let actualTitleAlign = titleAlign.replace('-left', '') as 'left' | 'center' | 'right';
-
-        // If in center-left mode, description MUST follow title's alignment
-        if (isCenterLeftMode) {
-            // actualDescAlign = actualTitleAlign;
-        }
+        const actualTitleAlign = titleAlign.replace('-left', '') as 'left' | 'center' | 'right';
 
         item.addClass(`dayble-title-align-${titleAlign}`);
         item.addClass(`dayble-desc-align-${descAlign}`);
@@ -3545,49 +3542,7 @@ export default class DaybleCalendarView extends ItemView {
             item.addClass('dayble-layout-center-flex');
         }
 
-        // Dynamic "center-left" transition logic
-        if (titleAlign === 'center-left') {
-            const checkAlignment = () => {
-                const titleEl = item.querySelector('.dayble-event-title');
-                if (!titleEl) return;
-                // Measure natural single-line width
-                const canvas = document.createElement('canvas');
-                const context = canvas.getContext('2d');
-                if (!context) return;
-                const computedStyle = window.getComputedStyle(titleEl);
-                context.font = `${computedStyle.fontWeight} ${computedStyle.fontSize} ${computedStyle.fontFamily}`;
-                const naturalWidth = context.measureText(titleEl.innerText).width;
-                const containerWidth = item.getBoundingClientRect().width;
-                const iconEl = item.querySelector('.dayble-event-icon');
-                let iconWidth = 0;
-                const isSideIcon = item.classList.contains('dayble-icon-placement-left') || item.classList.contains('dayble-icon-placement-right');
-                
-                if (iconEl && iconEl.offsetParent && isSideIcon) {
-                    iconWidth = iconEl.getBoundingClientRect().width;
-                    const iconStyle = window.getComputedStyle(iconEl);
-                    iconWidth += parseFloat(iconStyle.marginLeft) + parseFloat(iconStyle.marginRight);
-                }
-                const eventStyle = window.getComputedStyle(item);
-                const padding = parseFloat(eventStyle.paddingLeft) + parseFloat(eventStyle.paddingRight);
-                const gap = parseFloat(eventStyle.gap) || 0;
-                const availableWidth = containerWidth - padding - (iconWidth > 0 ? iconWidth + gap : 0) - 4; // 4px extra buffer
-                if (naturalWidth >= availableWidth) {
-                    item.addClass('dayble-force-left');
-                } else {
-                    item.removeClass('dayble-force-left');
-                }
-            };
-
-            // Initial check
-            checkAlignment();
-            // Use a slightly longer timeout and a more robust measurement
-            setTimeout(() => {
-                checkAlignment();
-                // Observe for size changes (e.g., window resize)
-                const observer = new ResizeObserver(() => checkAlignment());
-                observer.observe(item);
-            }, 0);
-        }
+        // Center-left is handled once `inner` exists — see the pin below.
 
         // Determine which colors to use: user-set or category
         let category = this.plugin.settings.eventCategories?.find(c => c.id === ev.categoryId);
@@ -3770,22 +3725,27 @@ export default class DaybleCalendarView extends ItemView {
             item.addClass('dayble-long-event-complex');
         }
 
+        // Hoisted so the center-left balancing below can see which side the icon is on
+        let iconPlace: string | null = null;
+
         if ((isAllDaySection || this.plugin.settings.iconPlacement !== 'none') && iconToUse) {
             let place = isAllDaySection ? 'left' : (this.plugin.settings.iconPlacement ?? 'left');
             if (!isAllDaySection && isDayMode) place = 'top'; // Force top in day mode
+            iconPlace = place;
             
 
 
             item.addClass(`dayble-icon-placement-${place}`);
-            const iconEl = (place === 'left' || place === 'right') 
-                ? item.createDiv({ cls: 'dayble-event-icon' }) 
+            const isSideIcon = place.startsWith('left') || place.startsWith('right');
+            const iconEl = isSideIcon
+                ? item.createDiv({ cls: 'dayble-event-icon' })
                 : inner.createDiv({ cls: 'dayble-event-icon' });
-            
+
             setIcon(iconEl, iconToUse);
-            
-            if (place === 'left') {
+
+            if (place.startsWith('left')) {
                 item.insertBefore(iconEl, inner);
-            } else if (place === 'right') {
+            } else if (place.startsWith('right')) {
                 item.appendChild(iconEl);
             } else if (place === 'top' || place === 'top-left' || place === 'top-right') {
                 iconEl.addClass('dayble-icon-top');
@@ -3803,6 +3763,61 @@ export default class DaybleCalendarView extends ItemView {
 
             this.applyIconPlacement(item, inner, iconEl, place, isDayMode);
         }
+
+        // Center-left: a line that fits shrinks to its content, so the auto margins
+        // below centre it; a line that no longer fits is capped by max-width and reads
+        // as left-aligned. Pinned from JS with inline !important, because the
+        // stylesheet pins these to `width: 100%`, which is exactly what left centred
+        // mode with no free space to distribute.
+        //
+        // A side icon eats into the row, so without help the centring region would sit
+        // half an icon off the card's centre. `--dayble-cl-reserve` mirrors the icon's
+        // footprint onto the opposite side, making that region symmetric again; the
+        // lines then reach back across the reserve so long text keeps every pixel it
+        // has today. It starts at 0px and is filled in below once the icon can be
+        // measured — the microtask runs before the first paint, so nothing flickers.
+        const reserveVar = 'var(--dayble-cl-reserve, 0px)';
+        const sideIcon = iconPlace !== null && (iconPlace.startsWith('left') || iconPlace.startsWith('right'));
+
+        if (sideIcon && (titleAlign === 'center-left' || descAlign === 'center-left')) {
+            const leftIcon = iconPlace!.startsWith('left');
+            // border-box so the reserve is carved out of inner's 100% width instead of
+            // being added on top of it and pushing the row past the card's edge
+            inner.style.setProperty('box-sizing', 'border-box', 'important');
+            inner.style.setProperty(leftIcon ? 'padding-right' : 'padding-left', reserveVar, 'important');
+            // Over-wide lines must spill towards the card's edge, never under the icon
+            inner.style.setProperty('align-items', leftIcon ? 'flex-start' : 'flex-end', 'important');
+        }
+
+        if (titleAlign === 'center-left') {
+            titleContainer.style.setProperty('width', 'max-content', 'important');
+            titleContainer.style.setProperty('max-width', `calc(100% + ${reserveVar})`, 'important');
+            titleContainer.style.setProperty('margin-inline', 'auto', 'important');
+            title.style.setProperty('width', '100%', 'important');
+        }
+        if (descAlign === 'center-left') {
+            const descCenterLeft = inner.querySelector<HTMLElement>('.dayble-event-desc');
+            if (descCenterLeft) {
+                descCenterLeft.style.setProperty('width', 'max-content', 'important');
+                descCenterLeft.style.setProperty('max-width', `calc(100% + ${reserveVar})`, 'important');
+                descCenterLeft.style.setProperty('margin-inline', 'auto', 'important');
+            }
+        }
+
+        if (sideIcon && (titleAlign === 'center-left' || descAlign === 'center-left')) {
+            const fillReserve = () => {
+                const iconEl = item.querySelector<HTMLElement>(':scope > .dayble-event-icon');
+                const iconWidth = iconEl?.getBoundingClientRect().width ?? 0;
+                if (!iconWidth) return false;
+                const gap = parseFloat(window.getComputedStyle(item).gap) || 0;
+                item.style.setProperty('--dayble-cl-reserve', `${Math.ceil(iconWidth + gap)}px`, 'important');
+                return true;
+            };
+            queueMicrotask(() => {
+                if (!fillReserve()) requestAnimationFrame(fillReserve);
+            });
+        }
+
         // Completed behavior
         if (ev.completed) {
             item.addClass('dayble-event-completed');

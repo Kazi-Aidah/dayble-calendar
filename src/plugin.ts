@@ -535,6 +535,8 @@ export default class DaybleCalendarPlugin extends Plugin {
         root.style.setProperty('--event-horizontal-padding', `${this.settings.eventHorizontalPadding ?? 12}px`);
         root.style.setProperty('--dayble-complete-opacity', String(this.settings.completeOpacity ?? 1));
         root.style.setProperty('--dayble-day-number-opacity', String(this.settings.dayNumberOpacity ?? 1));
+        root.style.setProperty('--dayble-event-corner-shape', this.settings.eventShape ?? 'round');
+        root.style.setProperty('--dayble-day-corner-shape', this.settings.dayCellShape ?? 'round');
     }
 
     async saveSettings() {

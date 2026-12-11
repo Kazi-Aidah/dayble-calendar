@@ -543,6 +543,8 @@
     border: 2px solid transparent;
     background: var(--background-primary-alt);
     border-radius: var(--day-cell-radius, var(--input-radius));
+    /* Shape (square/round/squircle/scoop/bevel/notch) is set from JS via applyEventStyleVars */
+    corner-shape: var(--dayble-day-corner-shape, round);
     padding: 6px;
     display: flex;
     flex-direction: column;
@@ -783,6 +785,8 @@
     color: var(--text-normal);
     border: var(--event-border-width, 2px) solid var(--background-modifier-border);
     border-radius: var(--event-border-radius, var(--input-radius));
+    /* Shape (square/round/squircle/scoop/bevel/notch) is set from JS via applyEventStyleVars */
+    corner-shape: var(--dayble-event-corner-shape, round);
     margin-bottom: 4px;
     cursor: grab;
     position: relative;
@@ -3932,7 +3936,11 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 }
 
 .dayble-event-preview-container .dayble-event-item.dayble-icon-placement-left,
-.dayble-event-preview-container .dayble-event-item.dayble-icon-placement-right {
+.dayble-event-preview-container .dayble-event-item.dayble-icon-placement-left-top,
+.dayble-event-preview-container .dayble-event-item.dayble-icon-placement-left-bottom,
+.dayble-event-preview-container .dayble-event-item.dayble-icon-placement-right,
+.dayble-event-preview-container .dayble-event-item.dayble-icon-placement-right-top,
+.dayble-event-preview-container .dayble-event-item.dayble-icon-placement-right-bottom {
     gap: var(--dayble-event-icon-gap, 8px) !important;
     width: 200px !important;
 }

@@ -783,7 +783,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
         eventTextContainer.setCssStyles({
             display: 'flex',
             flexDirection: 'column',
-            flexGrow: '1'
+            flexGrow: '1',
+            minWidth: '0'
         });
 
         const eventTitle = eventTextContainer.createDiv({ text: 'Customize me :D', cls: 'dayble-event-title' });
@@ -806,8 +807,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
             const borderOpacity = settings.eventBorderOpacity ?? 1;
             const borderWidth = settings.eventBorderWidth ?? 2;
             const borderRadius = settings.eventBorderRadius ?? 6;
-            const titleAlign = settings.eventTitleAlign ?? 'center';
-            const descAlign = settings.eventDescAlign ?? 'center';
+            const titleAlign = settings.eventTitleAlign ?? 'left';
+            const descAlign = settings.eventDescAlign ?? 'left';
             const verticalPadding = settings.eventVerticalPadding ?? 8;
             const horizontalPadding = settings.eventHorizontalPadding ?? 12;
             const iconGap = settings.eventIconGap ?? 6;
@@ -817,36 +818,20 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 finalDescAlign = titleAlign;
             }
 
+            // The preview mirrors what real events do (see createEventItem): a coloured
+            // event gets the background opacity on its fill and the text colour carrying
+            // the border opacity; an uncolored one keeps the theme background/border.
+            // The element itself is never dimmed — putting opacity on the whole box
+            // swallows border opacity changes and mutes the text.
             if (selectedSwatch) {
-                const baseColor = (selectedSwatch as { color: string }).color;
-                const textColor = (selectedSwatch as { textColor?: string }).textColor || '#ffffff';
-
-                if (baseColor.startsWith('var')) {
-                    eventBox.setCssProps({ 'background-color': `rgba(from ${baseColor} r g b / ${opacity})` });
-                    if (textColor.startsWith('var')) {
-                        eventBox.setCssProps({ 'border': `${borderWidth}px solid rgba(from ${textColor} r g b / ${borderOpacity})` });
-                    } else {
-                        eventBox.setCssProps({ 'border': `${borderWidth}px solid ${textColor}`, 'border-color': textColor });
-                        if (textColor.startsWith('#')) {
-                            const r = parseInt(textColor.slice(1, 3), 16);
-                            const g = parseInt(textColor.slice(3, 5), 16);
-                            const b = parseInt(textColor.slice(5, 7), 16);
-                            eventBox.setCssProps({ 'border-color': `rgba(${r}, ${g}, ${b}, ${borderOpacity})` });
-                        }
-                    }
-                } else {
-                    eventBox.setCssProps({ 'background-color': baseColor });
-                    eventBox.setCssProps({ 'opacity': String(opacity) });
-                    if (textColor.startsWith('#')) {
-                        const r = parseInt(textColor.slice(1, 3), 16);
-                        const g = parseInt(textColor.slice(3, 5), 16);
-                        const b = parseInt(textColor.slice(5, 7), 16);
-                        eventBox.setCssProps({ 'border': `${borderWidth}px solid rgba(${r}, ${g}, ${b}, ${borderOpacity})` });
-                    } else {
-                        eventBox.setCssProps({ 'border': `${borderWidth}px solid ${textColor}` });
-                    }
-                }
-                eventBox.setCssStyles({ color: textColor });
+                const bg = (selectedSwatch as { color: string }).color;
+                const text = (selectedSwatch as { textColor?: string }).textColor || '#ffffff';
+                eventBox.setCssStyles({
+                    backgroundColor: `rgba(from ${bg} r g b / ${opacity})`,
+                    color: text,
+                    border: `${borderWidth}px solid rgba(from ${text} r g b / ${borderOpacity})`,
+                    opacity: '1'
+                });
             } else {
                 eventBox.setCssStyles({
                     backgroundColor: 'var(--background-primary)',
@@ -863,6 +848,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 paddingLeft: `${horizontalPadding}px`,
                 paddingRight: `${horizontalPadding}px`
             });
+            eventBox.setCssProps({ 'corner-shape': settings.eventShape ?? 'round' });
             // pinned inline so the gap slider always shows in the preview, regardless of CSS
             eventBox.style.setProperty('gap', `${iconGap}px`, 'important');
 
@@ -889,14 +875,19 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 }
             });
 
-            if (placement === 'right') {
-                eventBox.addClass('dayble-icon-placement-right');
-                eventBox.setCssStyles({ flexDirection: 'row', alignItems: 'center' });
-                eventBox.appendChild(eventIcon);
-            } else if (placement === 'left') {
-                eventBox.addClass('dayble-icon-placement-left');
-                eventBox.setCssStyles({ flexDirection: 'row', alignItems: 'center' });
-                eventBox.prepend(eventIcon);
+            const isSidePlacement = placement.startsWith('left') || placement.startsWith('right');
+            // Vertical alignment of the icon against the card, set from JS so it never
+            // has to be expressed as a CSS rule
+            const sideAlign = placement.endsWith('-top') ? 'flex-start' : placement.endsWith('-bottom') ? 'flex-end' : 'center';
+
+            if (isSidePlacement) {
+                eventBox.addClass(`dayble-icon-placement-${placement}`);
+                eventBox.setCssStyles({ flexDirection: 'row', alignItems: sideAlign });
+                if (placement.startsWith('right')) {
+                    eventBox.appendChild(eventIcon);
+                } else {
+                    eventBox.prepend(eventIcon);
+                }
             } else if (placement.startsWith('top') || placement.startsWith('bottom')) {
                 eventBox.setCssStyles({ flexDirection: 'column' });
 
@@ -931,6 +922,46 @@ export default class DaybleSettingTab extends PluginSettingTab {
             if (!placement.startsWith('top')) {
                 eventTextContainer.setCssStyles({ alignItems: 'stretch' });
             }
+
+            // Center-left mirrors CalendarView: a line that fits shrinks to its content
+            // and is centred by its auto margins, and a line that no longer fits is
+            // capped by max-width and reads as left-aligned — no measuring, no observer.
+            //
+            // A side icon eats into the row, so the icon's footprint is mirrored onto
+            // the opposite side to keep that centring region symmetric about the card's
+            // centre, and the lines reach back across the reserve so long text keeps
+            // the full width it would have without the balancing.
+            const centerTitle = titleAlign === 'center-left';
+            const centerDesc = finalDescAlign === 'center-left';
+            const leftIcon = placement.startsWith('left');
+            let reserve = '0px';
+
+            const iconWidth = isSidePlacement ? eventIcon.getBoundingClientRect().width : 0;
+            if (iconWidth > 0 && (centerTitle || centerDesc)) {
+                reserve = `${Math.ceil(iconWidth + iconGap)}px`;
+                // border-box so the reserve is carved out of the container's width
+                // instead of being added on top of it
+                eventTextContainer.style.setProperty('box-sizing', 'border-box');
+                eventTextContainer.style.setProperty(leftIcon ? 'padding-right' : 'padding-left', reserve);
+            } else {
+                eventTextContainer.style.removeProperty('box-sizing');
+                eventTextContainer.style.removeProperty('padding-right');
+                eventTextContainer.style.removeProperty('padding-left');
+            }
+
+            const pinCenterLeft = (el: HTMLElement, on: boolean) => {
+                if (on) {
+                    el.style.setProperty('width', 'max-content', 'important');
+                    el.style.setProperty('max-width', `calc(100% + ${reserve})`, 'important');
+                    el.style.setProperty('margin-inline', 'auto', 'important');
+                } else {
+                    el.style.removeProperty('width');
+                    el.style.removeProperty('max-width');
+                    el.style.removeProperty('margin-inline');
+                }
+            };
+            pinCenterLeft(eventTitle, centerTitle);
+            pinCenterLeft(eventDesc, centerDesc);
         };
 
         updateEventPreview();
@@ -1023,6 +1054,21 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 (d.selectEl).addClass('dayble-default-color-select');
             });
 
+        new Setting(containerEl)
+            .setName('Event tooltips')
+            .setDesc('Show detailed tooltips when hovering over events.')
+            .addToggle(t => {
+                t.setValue(this.plugin.settings.tooltipEnabled ?? false)
+                    .onChange(async v => {
+                        this.plugin.settings.tooltipEnabled = v;
+                        await this.plugin.saveSettings();
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            });
+
+        new Setting(containerEl).setName('Background & Border').setHeading();
+
         addSliderWithReset(
             'Event background opacity',
             'Controls transparency of event backgrounds.',
@@ -1071,27 +1117,18 @@ export default class DaybleSettingTab extends PluginSettingTab {
             }
         );
 
-        new Setting(containerEl)
-            .setName('Event tooltips')
-            .setDesc('Show detailed tooltips when hovering over events.')
-            .addToggle(t => {
-                t.setValue(this.plugin.settings.tooltipEnabled ?? false)
-                    .onChange(async v => {
-                        this.plugin.settings.tooltipEnabled = v;
-                        await this.plugin.saveSettings();
-                        const view = this.plugin.getCalendarView();
-                        await view?.render();
-                    });
-            });
-
         new Setting(containerEl).setName('Icon').setHeading();
 
         new Setting(containerEl)
             .setName('Icon placement')
             .setDesc('Position of event icon')
             .addDropdown(d => {
-                d.addOption('left', 'Left')
-                    .addOption('right', 'Right')
+                d.addOption('left-top', 'Left Top')
+                    .addOption('left', 'Left Center')
+                    .addOption('left-bottom', 'Left Bottom')
+                    .addOption('right-top', 'Right Top')
+                    .addOption('right', 'Right Center')
+                    .addOption('right-bottom', 'Right Bottom')
                     .addOption('none', 'None')
                     .addOption('top', 'Top center')
                     .addOption('top-left', 'Top left')
@@ -1211,7 +1248,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
             }
         );
 
-        new Setting(containerEl).setName('Radiuses').setHeading();
+        new Setting(containerEl).setName('Radius and Shape').setHeading();
 
         addSliderWithReset(
             'Event border radius',
@@ -1229,6 +1266,23 @@ export default class DaybleSettingTab extends PluginSettingTab {
             }
         );
 
+        new Setting(containerEl)
+            .setName('Event shape')
+            .setDesc('Corner shape of events; radius above sets the depth.')
+            .addDropdown(d => {
+                d.addOption('square', 'Sharp')
+                    .addOption('round', 'Round')
+                    .addOption('squircle', 'Squircle')
+                    .addOption('scoop', 'Scoop')
+                    .addOption('bevel', 'Bevel')
+                    .addOption('notch', 'Notch')
+                    .setValue(this.plugin.settings.eventShape ?? 'round')
+                    .onChange(v => {
+                        this.plugin.settings.eventShape = v as DaybleSettings['eventShape'];
+                        void this.plugin.saveSettings().then(() => updateEventPreview());
+                    });
+            });
+
         addSliderWithReset(
             'Day cell radius',
             'Controls day cell corner roundness (px)',
@@ -1243,6 +1297,23 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 });
             }
         );
+
+        new Setting(containerEl)
+            .setName('Day cell shape')
+            .setDesc('Corner shape of day cells; radius above sets the depth.')
+            .addDropdown(d => {
+                d.addOption('square', 'Sharp')
+                    .addOption('round', 'Round')
+                    .addOption('squircle', 'Squircle')
+                    .addOption('scoop', 'Scoop')
+                    .addOption('bevel', 'Bevel')
+                    .addOption('notch', 'Notch')
+                    .setValue(this.plugin.settings.dayCellShape ?? 'round')
+                    .onChange(v => {
+                        this.plugin.settings.dayCellShape = v as DaybleSettings['dayCellShape'];
+                        void this.plugin.saveSettings();
+                    });
+            });
 
         new Setting(containerEl).setName('Size & Spacing').setHeading();
 

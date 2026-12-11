@@ -174,8 +174,8 @@ export default class EventStyleSettingsModal extends Modal {
             const borderOpacity = settings.eventBorderOpacity ?? 1;
             const borderWidth = settings.eventBorderWidth ?? 2;
             const borderRadius = settings.eventBorderRadius ?? 6;
-            const titleAlign = settings.eventTitleAlign ?? 'center';
-            const descAlign = settings.eventDescAlign ?? 'center';
+            const titleAlign = settings.eventTitleAlign ?? 'left';
+            const descAlign = settings.eventDescAlign ?? 'left';
             const verticalPadding = settings.eventVerticalPadding ?? 8;
             const horizontalPadding = settings.eventHorizontalPadding ?? 12;
             const iconGap = settings.eventIconGap ?? 6;
@@ -189,39 +189,32 @@ export default class EventStyleSettingsModal extends Modal {
             let bgColor = this.category.bgColor;
             let textColor = this.category.textColor;
 
-            if (bgColor.startsWith('var')) {
-                eventBox.setCssProps({ 'background-color': `rgba(from ${bgColor} r g b / ${opacity})` });
-                if (textColor.startsWith('var')) {
-                    eventBox.setCssProps({ 'border': `${borderWidth}px solid rgba(from ${textColor} r g b / ${borderOpacity})` });
-                } else {
-                    eventBox.setCssProps({ 'border': `${borderWidth}px solid ${textColor}` });
-                    if (textColor.startsWith('#')) {
-                        const r = parseInt(textColor.slice(1, 3), 16);
-                        const g = parseInt(textColor.slice(3, 5), 16);
-                        const b = parseInt(textColor.slice(5, 7), 16);
-                        eventBox.setCssProps({ 'border-color': `rgba(${r}, ${g}, ${b}, ${borderOpacity})` });
-                    }
-                }
+            // Mirror real events: background carries the background opacity, border is the
+            // event's text colour carrying the border opacity. Never dim the whole box —
+            // that swallows border opacity changes and mutes the text.
+            if (bgColor && textColor) {
+                eventBox.setCssStyles({
+                    backgroundColor: `rgba(from ${bgColor} r g b / ${opacity})`,
+                    color: textColor,
+                    border: `${borderWidth}px solid rgba(from ${textColor} r g b / ${borderOpacity})`,
+                    opacity: '1'
+                });
             } else {
-                eventBox.setCssProps({ 'background-color': bgColor });
-                eventBox.setCssProps({ 'opacity': String(opacity) });
-                if (textColor.startsWith('#')) {
-                    const r = parseInt(textColor.slice(1, 3), 16);
-                    const g = parseInt(textColor.slice(3, 5), 16);
-                    const b = parseInt(textColor.slice(5, 7), 16);
-                    eventBox.setCssProps({ 'border': `${borderWidth}px solid rgba(${r}, ${g}, ${b}, ${borderOpacity})` });
-                } else {
-                    eventBox.setCssProps({ 'border': `${borderWidth}px solid ${textColor}` });
-                }
+                eventBox.setCssStyles({
+                    backgroundColor: 'var(--background-primary)',
+                    color: 'var(--text-normal)',
+                    border: `${borderWidth}px solid var(--background-modifier-border)`,
+                    opacity: '1'
+                });
             }
             eventBox.setCssStyles({
-                color: textColor,
                 borderRadius: `${borderRadius}px`,
                 paddingTop: `${verticalPadding}px`,
                 paddingBottom: `${verticalPadding}px`,
                 paddingLeft: `${horizontalPadding}px`,
                 paddingRight: `${horizontalPadding}px`
             });
+            eventBox.setCssProps({ 'corner-shape': this.plugin.settings.eventShape ?? 'round' });
             // pinned inline so the gap slider always shows in the preview, regardless of CSS
             eventBox.style.setProperty('gap', `${iconGap}px`, 'important');
 
@@ -283,14 +276,19 @@ export default class EventStyleSettingsModal extends Modal {
             });
 
             // Re-stack icon based on placement
-            if (placement === 'right') {
-                eventBox.addClass('dayble-icon-placement-right');
-                eventBox.setCssStyles({ flexDirection: 'row', alignItems: 'center' });
-                eventBox.appendChild(eventIcon);
-            } else if (placement === 'left') {
-                eventBox.addClass('dayble-icon-placement-left');
-                eventBox.setCssStyles({ flexDirection: 'row', alignItems: 'center' });
-                eventBox.prepend(eventIcon);
+            const isSidePlacement = placement.startsWith('left') || placement.startsWith('right');
+            // Vertical alignment of the icon against the card, set from JS so it never
+            // has to be expressed as a CSS rule
+            const sideAlign = placement.endsWith('-top') ? 'flex-start' : placement.endsWith('-bottom') ? 'flex-end' : 'center';
+
+            if (isSidePlacement) {
+                eventBox.addClass(`dayble-icon-placement-${placement}`);
+                eventBox.setCssStyles({ flexDirection: 'row', alignItems: sideAlign });
+                if (placement.startsWith('right')) {
+                    eventBox.appendChild(eventIcon);
+                } else {
+                    eventBox.prepend(eventIcon);
+                }
             } else if (placement.startsWith('top') || placement.startsWith('bottom')) {
                 eventBox.setCssStyles({ flexDirection: 'column' });
                 if (placement.startsWith('top')) {
@@ -324,6 +322,46 @@ export default class EventStyleSettingsModal extends Modal {
             if (!placement.startsWith('top')) {
                 eventTextContainer.setCssStyles({ alignItems: 'stretch' });
             }
+
+            // Center-left mirrors CalendarView: a line that fits shrinks to its content
+            // and is centred by its auto margins, and a line that no longer fits is
+            // capped by max-width and reads as left-aligned — no measuring, no observer.
+            //
+            // A side icon eats into the row, so the icon's footprint is mirrored onto
+            // the opposite side to keep that centring region symmetric about the card's
+            // centre, and the lines reach back across the reserve so long text keeps
+            // the full width it would have without the balancing.
+            const centerTitle = titleAlign === 'center-left';
+            const centerDesc = finalDescAlign === 'center-left';
+            const leftIcon = placement.startsWith('left');
+            let reserve = '0px';
+
+            const iconWidth = isSidePlacement ? eventIcon.getBoundingClientRect().width : 0;
+            if (iconWidth > 0 && (centerTitle || centerDesc)) {
+                reserve = `${Math.ceil(iconWidth + iconGap)}px`;
+                // border-box so the reserve is carved out of the container's width
+                // instead of being added on top of it
+                eventTextContainer.style.setProperty('box-sizing', 'border-box');
+                eventTextContainer.style.setProperty(leftIcon ? 'padding-right' : 'padding-left', reserve);
+            } else {
+                eventTextContainer.style.removeProperty('box-sizing');
+                eventTextContainer.style.removeProperty('padding-right');
+                eventTextContainer.style.removeProperty('padding-left');
+            }
+
+            const pinCenterLeft = (el: HTMLElement, on: boolean) => {
+                if (on) {
+                    el.style.setProperty('width', 'max-content', 'important');
+                    el.style.setProperty('max-width', `calc(100% + ${reserve})`, 'important');
+                    el.style.setProperty('margin-inline', 'auto', 'important');
+                } else {
+                    el.style.removeProperty('width');
+                    el.style.removeProperty('max-width');
+                    el.style.removeProperty('margin-inline');
+                }
+            };
+            pinCenterLeft(eventTitle, centerTitle);
+            pinCenterLeft(eventDesc, centerDesc);
         };
         updatePreview();
 

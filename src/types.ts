@@ -9,6 +9,12 @@ export interface EventRecurrence {
     exceptions?: string[]; // occurrence dates that were deleted individually (YYYY-MM-DD)
 }
 
+/**
+ * Corner shapes shared by events and day cells (drives the CSS corner-shape property).
+ * Values are the spec keywords; `square` renders as the "Sharp" option.
+ */
+export type DaybleShape = 'square' | 'round' | 'squircle' | 'scoop' | 'bevel' | 'notch';
+
 export interface DaybleEvent {
     id: string;
     title: string;
@@ -63,7 +69,7 @@ export interface EventState {
 export interface DaybleSettings {
     weekStartDay: number;
     entriesFolder: string;
-    iconPlacement?: 'left' | 'right' | 'none' | 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
+    iconPlacement?: 'left' | 'left-top' | 'left-bottom' | 'right' | 'right-top' | 'right-bottom' | 'none' | 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
     eventTitleAlign?: 'left' | 'center' | 'right' | 'center-left';
     eventDescAlign?: 'left' | 'center' | 'right' | 'center-left';
     eventTitleFontSize?: number; // em, font size of event titles
@@ -79,6 +85,8 @@ export interface DaybleSettings {
     eventBorderWidth?: number; // 0-5px, controls border thickness
     eventBorderRadius?: number; // px, controls border radius
     eventBorderOpacity?: number; // 0-1, controls border color opacity (for colored events)
+    eventShape?: DaybleShape; // corner shape of events
+    dayCellShape?: DaybleShape; // corner shape of day cells
     dayCellRadius?: number; // px, controls day cell border radius
     eventVerticalPadding?: number; // px, controls event vertical padding
     eventHorizontalPadding?: number; // px, controls event horizontal padding
@@ -141,9 +149,9 @@ export interface DaybleSettings {
 export const DEFAULT_SETTINGS: DaybleSettings = {
     weekStartDay: 0,
     entriesFolder: '',
-    iconPlacement: 'left',
-    eventTitleAlign: 'center-left',
-    eventDescAlign: 'center-left',
+    iconPlacement: 'left-top',
+    eventTitleAlign: 'left',
+    eventDescAlign: 'left',
     eventTitleFontSize: 0.9,
     eventDescFontSize: 0.85,
     timeFormat: '12h',
@@ -154,6 +162,8 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     eventBorderWidth: 2,
     eventBorderRadius: 6,
     eventBorderOpacity: 0.25,
+    eventShape: 'round',
+    dayCellShape: 'round',
     dayCellRadius: 8,
     eventVerticalPadding: 8,
     eventHorizontalPadding: 12,
