@@ -583,6 +583,7 @@
 .dayble-day-number {
     font-weight: 700;
     color: var(--text-normal);
+    opacity: var(--dayble-day-number-opacity, 1);
 }
 
 .dayble-day-number-clickable {
@@ -617,9 +618,13 @@
  */
 
 /* Applied only when "Past date behavior" is enabled (dim / image / hide) */
-.dayble-past-date .dayble-day-number,
 .dayble-past-date .dayble-event {
     opacity: var(--dim-past-events-opacity, 0.75);
+}
+
+/* Day numbers stack the day number opacity on top of the past-date dimming */
+.dayble-past-date .dayble-day-number {
+    opacity: calc(var(--dayble-day-number-opacity, 1) * var(--dim-past-events-opacity, 0.75));
 }
 
 .dayble-past-date-image {

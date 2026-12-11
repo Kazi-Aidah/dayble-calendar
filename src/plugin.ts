@@ -516,6 +516,16 @@ export default class DaybleCalendarPlugin extends Plugin {
         }
     }
 
+    /**
+     * New events must default to pinned whenever any view is filtering to pinned-only
+     * events, otherwise they save correctly but are silently dropped at render time
+     * (month: CalendarView dayEvents.filter(e => e.pinned)) :: newEventsDefaultPinned
+     */
+    newEventsDefaultPinned(): boolean {
+        const s = this.settings;
+        return !!(s.onlyShowPinnedEventsMonth || s.onlyShowPinnedEventsWeek || s.onlyShowPinnedEventsAgenda);
+    }
+
     // Global event metric vars live on the root so every view (and inline styles) follow the settings live :: applyEventStyleVars
     applyEventStyleVars() {
         const root = document.documentElement;
@@ -524,6 +534,7 @@ export default class DaybleCalendarPlugin extends Plugin {
         root.style.setProperty('--dayble-event-icon-gap', `${this.settings.eventIconGap ?? 6}px`);
         root.style.setProperty('--event-horizontal-padding', `${this.settings.eventHorizontalPadding ?? 12}px`);
         root.style.setProperty('--dayble-complete-opacity', String(this.settings.completeOpacity ?? 1));
+        root.style.setProperty('--dayble-day-number-opacity', String(this.settings.dayNumberOpacity ?? 1));
     }
 
     async saveSettings() {

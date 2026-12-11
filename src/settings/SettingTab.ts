@@ -935,6 +935,36 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         updateEventPreview();
 
+        // Adds a slider setting with a reset-to-default button to its right.
+        const addSliderWithReset = (
+            name: string,
+            desc: string,
+            limits: [number, number, number],
+            value: number,
+            defaultValue: number,
+            onChange: (v: number) => void | Promise<void>
+        ) => {
+            let slider: SliderComponent;
+            new Setting(containerEl)
+                .setName(name)
+                .setDesc(desc)
+                .addSlider(s => {
+                    slider = s;
+                    s.setLimits(limits[0], limits[1], limits[2])
+                        .setValue(value)
+                        .onChange(onChange)
+                        .setDynamicTooltip();
+                })
+                .addExtraButton(b => {
+                    b.setIcon('rotate-ccw')
+                        .setTooltip('Reset to default')
+                        .onClick(() => {
+                            slider.setValue(defaultValue);
+                            void onChange(defaultValue);
+                        });
+                });
+        };
+
         new Setting(containerEl)
             .setName('Default event color')
             .setDesc('Default color for events when no category or user color is set.')
@@ -993,6 +1023,54 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 (d.selectEl).addClass('dayble-default-color-select');
             });
 
+        addSliderWithReset(
+            'Event background opacity',
+            'Controls transparency of event backgrounds.',
+            [0, 1, 0.05],
+            this.plugin.settings.eventBgOpacity ?? DEFAULT_SETTINGS.eventBgOpacity,
+            DEFAULT_SETTINGS.eventBgOpacity,
+            v => {
+                this.plugin.settings.eventBgOpacity = v;
+                void this.plugin.saveSettings().then(async () => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
+
+        addSliderWithReset(
+            'Event border thickness',
+            'Controls event border thickness (0-5px)',
+            [0, 5, 0.25],
+            this.plugin.settings.eventBorderWidth ?? DEFAULT_SETTINGS.eventBorderWidth,
+            DEFAULT_SETTINGS.eventBorderWidth,
+            v => {
+                this.plugin.settings.eventBorderWidth = v;
+                void this.plugin.saveSettings().then(async () => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
+
+        addSliderWithReset(
+            'Event border opacity',
+            'Controls border color opacity for colored events (0-1)',
+            [0, 1, 0.05],
+            this.plugin.settings.eventBorderOpacity ?? DEFAULT_SETTINGS.eventBorderOpacity,
+            DEFAULT_SETTINGS.eventBorderOpacity,
+            v => {
+                this.plugin.settings.eventBorderOpacity = v;
+                void this.plugin.saveSettings().then(async () => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
+
         new Setting(containerEl)
             .setName('Event tooltips')
             .setDesc('Show detailed tooltips when hovering over events.')
@@ -1005,6 +1083,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
                         await view?.render();
                     });
             });
+
+        new Setting(containerEl).setName('Icon').setHeading();
 
         new Setting(containerEl)
             .setName('Icon placement')
@@ -1030,36 +1110,6 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     });
             });
 
-        // Adds a slider setting with a reset-to-default button to its right.
-        const addSliderWithReset = (
-            name: string,
-            desc: string,
-            limits: [number, number, number],
-            value: number,
-            defaultValue: number,
-            onChange: (v: number) => void | Promise<void>
-        ) => {
-            let slider: SliderComponent;
-            new Setting(containerEl)
-                .setName(name)
-                .setDesc(desc)
-                .addSlider(s => {
-                    slider = s;
-                    s.setLimits(limits[0], limits[1], limits[2])
-                        .setValue(value)
-                        .onChange(onChange)
-                        .setDynamicTooltip();
-                })
-                .addExtraButton(b => {
-                    b.setIcon('rotate-ccw')
-                        .setTooltip('Reset to default')
-                        .onClick(() => {
-                            slider.setValue(defaultValue);
-                            void onChange(defaultValue);
-                        });
-                });
-        };
-
         addSliderWithReset(
             'Icon gap',
             'Controls the space between the event icon and its text (0-24px)',
@@ -1075,6 +1125,22 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 });
             }
         );
+
+        new Setting(containerEl).setName('Date').setHeading();
+
+        addSliderWithReset(
+            'Day number opacity',
+            'Controls the opacity of day numbers in the calendar (0-1)',
+            [0.1, 1, 0.05],
+            this.plugin.settings.dayNumberOpacity ?? DEFAULT_SETTINGS.dayNumberOpacity,
+            DEFAULT_SETTINGS.dayNumberOpacity,
+            v => {
+                this.plugin.settings.dayNumberOpacity = v;
+                void this.plugin.saveSettings();
+            }
+        );
+
+        new Setting(containerEl).setName('Title & Description').setHeading();
 
         new Setting(containerEl)
             .setName('Event title alignment')
@@ -1145,53 +1211,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
             }
         );
 
-        addSliderWithReset(
-            'Event background opacity',
-            'Controls transparency of event backgrounds.',
-            [0, 1, 0.05],
-            this.plugin.settings.eventBgOpacity ?? DEFAULT_SETTINGS.eventBgOpacity,
-            DEFAULT_SETTINGS.eventBgOpacity,
-            v => {
-                this.plugin.settings.eventBgOpacity = v;
-                void this.plugin.saveSettings().then(async () => {
-                    updateEventPreview();
-                    const view = this.plugin.getCalendarView();
-                    await view?.render();
-                });
-            }
-        );
-
-        addSliderWithReset(
-            'Event border thickness',
-            'Controls event border thickness (0-5px)',
-            [0, 5, 0.25],
-            this.plugin.settings.eventBorderWidth ?? DEFAULT_SETTINGS.eventBorderWidth,
-            DEFAULT_SETTINGS.eventBorderWidth,
-            v => {
-                this.plugin.settings.eventBorderWidth = v;
-                void this.plugin.saveSettings().then(async () => {
-                    updateEventPreview();
-                    const view = this.plugin.getCalendarView();
-                    await view?.render();
-                });
-            }
-        );
-
-        addSliderWithReset(
-            'Event border opacity',
-            'Controls border color opacity for colored events (0-1)',
-            [0, 1, 0.05],
-            this.plugin.settings.eventBorderOpacity ?? DEFAULT_SETTINGS.eventBorderOpacity,
-            DEFAULT_SETTINGS.eventBorderOpacity,
-            v => {
-                this.plugin.settings.eventBorderOpacity = v;
-                void this.plugin.saveSettings().then(async () => {
-                    updateEventPreview();
-                    const view = this.plugin.getCalendarView();
-                    await view?.render();
-                });
-            }
-        );
+        new Setting(containerEl).setName('Radiuses').setHeading();
 
         addSliderWithReset(
             'Event border radius',
@@ -1223,6 +1243,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 });
             }
         );
+
+        new Setting(containerEl).setName('Size & Spacing').setHeading();
 
         addSliderWithReset(
             'Event vertical padding',

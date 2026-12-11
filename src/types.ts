@@ -95,6 +95,7 @@ export interface DaybleSettings {
     customSwatchesFolded?: boolean;
     dayCellMaxHeight?: number;
     dayCellMinWidth?: number;
+    dayNumberOpacity?: number; // 0-1, opacity applied to day numbers in the calendar
     holderPlacement?: 'left' | 'right' | 'hidden';
     calendarWeekActive?: boolean;
     calendarView?: 'Month' | 'Week' | '3day' | 'Day' | 'Agenda';
@@ -167,6 +168,7 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     customSwatchesFolded: false,
     dayCellMaxHeight: 0,
     dayCellMinWidth: 0,
+    dayNumberOpacity: 1,
     holderPlacement: 'left',
     calendarWeekActive: false,
     calendarView: 'Month',

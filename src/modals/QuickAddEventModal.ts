@@ -256,7 +256,9 @@ export default class QuickAddEventModal extends Modal {
                 endDate: crossesNextDay ? nextDay : targetDate,
                 time: `${startTime}-${endTime}`,
             };
-            if (this.opts.pinned) ev.pinned = true;
+            // Pin whenever a pinned-only view filter is active, otherwise the event saves
+            // correctly but is filtered out of month/week/agenda rendering.
+            if (this.opts.pinned || this.plugin.newEventsDefaultPinned()) ev.pinned = true;
 
             const folder = this.plugin.settings.entriesFolder?.trim();
             if (!folder) {

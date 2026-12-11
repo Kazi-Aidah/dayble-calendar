@@ -1460,6 +1460,9 @@ export default class DaybleCalendarView extends ItemView {
                         evn.date = fullDate;
                         evn.startDate = fullDate;
                         evn.endDate = fullDate;
+                        // Dropping into a pinned-only layout has to pin, otherwise the event
+                        // saves fine and is then filtered straight back out of the view.
+                        if (this.plugin.newEventsDefaultPinned()) evn.pinned = true;
                         this.reanchorRecurrence(evn);
                         this.events.push(evn);
                         await this.saveAllEntries();
@@ -2008,6 +2011,9 @@ export default class DaybleCalendarView extends ItemView {
                             evn.date = fullDate;
                             evn.startDate = fullDate;
                             evn.endDate = fullDate;
+                            // Dropping into a pinned-only layout has to pin, otherwise the event
+                            // saves fine and is then filtered straight back out of the view.
+                            if (this.plugin.newEventsDefaultPinned()) evn.pinned = true;
                             this.reanchorRecurrence(evn);
                             this.events.push(evn);
                             await this.saveAllEntries();
@@ -2994,10 +3000,9 @@ export default class DaybleCalendarView extends ItemView {
         if (!folder) { new StorageFolderNotSetModal(this.app).open(); return; }
         try { await this.app.vault.adapter.stat(folder); }
         catch { new StorageFolderNotSetModal(this.app).open(); return; }
-        const view = this.plugin.settings.calendarView;
-        const isMonth = view === 'Month' || (!view && !this.plugin.settings.calendarWeekActive);
-        const isWeek = view === 'Week' || (!view && this.plugin.settings.calendarWeekActive);
-        const isPinned = (isMonth && this.plugin.settings.onlyShowPinnedEventsMonth) || (isWeek && this.plugin.settings.onlyShowPinnedEventsWeek);
+        // New events default to pinned whenever a pinned-only filter is active anywhere,
+        // so an event added here can never be saved but hidden from month/week/agenda view.
+        const isPinned = this.plugin.newEventsDefaultPinned();
         // Plain clicks never reach here (the cell's click handler owns them); this keeps the
         // single-day path correct too if it is ever called directly.
         const startTime = start === end ? this.prefillStartTimeFor(start) : undefined;
@@ -4217,10 +4222,12 @@ export default class DaybleCalendarView extends ItemView {
         
         const existing = originalId ? (this.events.find(e => e.id === originalId) ?? this.holderEvents.find(e => e.id === originalId)) : undefined;
 
-        // Only day-cell clicks swap in quick add; commands and add buttons keep the full editor
+        // Only day-cell clicks swap in quick add; commands and add buttons keep the full editor.
+        // New events are pinned whenever a pinned-only filter is on, or they'd save but never render.
+        const pinNewEvent = !!defaultPinned || this.plugin.newEventsDefaultPinned();
         const singleDay = !endDate || endDate === date;
         if (!existing && fromDayClick && this.plugin.settings.quickAddForNewEvents && singleDay) {
-            new QuickAddEventModal(this.app, this.plugin, { date, startTime, endTime, pinned: defaultPinned }).open();
+            new QuickAddEventModal(this.app, this.plugin, { date, startTime, endTime, pinned: pinNewEvent }).open();
             return;
         }
 
@@ -4261,7 +4268,7 @@ export default class DaybleCalendarView extends ItemView {
             }
         });
         modal.plugin = this.plugin;
-        if (!existing && defaultPinned) modal.isPinned = true;
+        if (!existing && pinNewEvent) modal.isPinned = true;
         void modal.open();
     }
 
