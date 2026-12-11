@@ -1245,6 +1245,12 @@ export default class DaybleCalendarView extends ItemView {
             const pastBehavior = this.plugin.settings.pastDateBehavior ?? 'none';
             const pastScope = this.plugin.settings.pastDateScope ?? 'both';
             const shouldApplyPastBehavior = isPast && pastBehavior !== 'none' && (pastScope === 'weeks' || pastScope === 'both');
+
+            // Always mark days that have already passed so they can be styled,
+            // regardless of the "past date behavior" setting.
+            if (isPast) {
+                cell.addClass('dayble-past');
+            }
             
             if (shouldApplyPastBehavior) {
                 cell.addClass('dayble-past-date');
@@ -1724,6 +1730,11 @@ export default class DaybleCalendarView extends ItemView {
             const pastBehavior = this.plugin.settings.pastDateBehavior ?? 'none';
             const pastScope = this.plugin.settings.pastDateScope ?? 'both';
             const shouldApplyPastBehavior = isPast && pastBehavior !== 'none' && (pastScope === 'months' || pastScope === 'both');
+            // Always mark days that have already passed so they can be styled,
+            // regardless of the "past date behavior" setting.
+            if (isPast) {
+                cell.addClass('dayble-past');
+            }
             if (shouldApplyPastBehavior) {
                 cell.addClass('dayble-past-date');
                 const dimOpacity = this.plugin.settings.dimPastEvents ?? 0.75;

@@ -606,6 +606,17 @@
 }
 
 /* Past date styling */
+
+/*
+ * `.dayble-past` is added to every day cell whose date is before today
+ * (month and week views), independently of the "Past date behavior" setting.
+ * Use it as a styling hook, e.g.:
+ *
+ *   .dayble-day.dayble-past .dayble-day-number { color: var(--text-faint); }
+ *   .dayble-day.dayble-past { opacity: 0.6; }
+ */
+
+/* Applied only when "Past date behavior" is enabled (dim / image / hide) */
 .dayble-past-date .dayble-day-number,
 .dayble-past-date .dayble-event {
     opacity: var(--dim-past-events-opacity, 0.75);
