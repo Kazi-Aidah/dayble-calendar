@@ -659,6 +659,61 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     });
             });
 
+        // --- Mobile two-column layout (only ever active when .is-mobile is present) ---
+        let mobileDayFormatSetting: Setting | undefined;
+        const updateMobileFormatPreview = (val?: string) => {
+            if (mobileDayFormatSetting === undefined) return;
+            const fmt = val ?? this.plugin.settings.mobileDayDateFormat ?? 'ddd D';
+            mobileDayFormatSetting.descEl.empty();
+            mobileDayFormatSetting.descEl.createSpan({ text: 'Moment.js format for day numbers in the mobile two-column grid. Your current format: ' });
+            const span = mobileDayFormatSetting.descEl.createSpan({ text: fmt ? moment().format(fmt) : '' });
+            span.setCssStyles({ fontWeight: 'bold', color: 'var(--color-accent)' });
+        };
+
+        new Setting(containerEl)
+            .setName('Two-column grid on mobile')
+            .setDesc('Forces the month/week grid into 2 columns instead of 7 on mobile (.is-mobile) or very narrow screens (700px and below). The SUN/MON header row is hidden and the weekday moves onto each date (e.g. "SUN 1").')
+            .addToggle(t => {
+                t.setValue(this.plugin.settings.mobileTwoColumnGrid ?? false)
+                    .onChange(async v => {
+                        this.plugin.settings.mobileTwoColumnGrid = v;
+                        await this.plugin.saveSettings();
+                        mobileDayFormatSetting?.settingEl.toggle(v);
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            });
+
+        mobileDayFormatSetting = new Setting(containerEl)
+            .setName('Mobile day number format');
+        updateMobileFormatPreview();
+        mobileDayFormatSetting
+            .addText(t => {
+                t.setValue(this.plugin.settings.mobileDayDateFormat || 'ddd D')
+                    .setPlaceholder('Enter date format')
+                    .onChange(async v => {
+                        this.plugin.settings.mobileDayDateFormat = v;
+                        await this.plugin.saveSettings();
+                        updateMobileFormatPreview(v);
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            })
+            .addExtraButton(b => {
+                b.setIcon('reset')
+                    .setTooltip('Reset to default')
+                    .onClick(async () => {
+                        this.plugin.settings.mobileDayDateFormat = 'ddd D';
+                        await this.plugin.saveSettings();
+                        updateMobileFormatPreview('ddd D');
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            });
+        if (!this.plugin.settings.mobileTwoColumnGrid) {
+            mobileDayFormatSetting.settingEl.hide();
+        }
+
         new Setting(containerEl)
             .setName('Enable weekly notes')
             .setDesc('Show a notes section below the calendar in weekly view')
@@ -1181,7 +1236,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Event title alignment')
-            .setDesc('Alignment of event titles')
+            .setDesc('Alignment of event titles. Center-left centres short text and left-aligns long text.')
             .addDropdown(d => {
                 d.addOption('left', 'Left')
                     .addOption('center', 'Center')
@@ -1199,7 +1254,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
             });
         new Setting(containerEl)
             .setName('Event description alignment')
-            .setDesc('Alignment of event descriptions')
+            .setDesc('Alignment of event descriptions. Center-left centres short text and left-aligns long text.')
             .addDropdown(d => {
                 d.addOption('left', 'Left')
                     .addOption('center', 'Center')

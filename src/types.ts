@@ -141,6 +141,8 @@ export interface DaybleSettings {
     enableFiveMinIntervals?: boolean;
     replaceHomepageWithSidecards?: boolean;
     disableTouchSupport?: boolean;
+    mobileTwoColumnGrid?: boolean; // mobile (.is-mobile) or narrow (<=700px): lay month/week grid out in 2 columns and label dates with the weekday
+    mobileDayDateFormat?: string; // moment format for those day numbers (e.g. 'ddd D' -> "SUN 1")
     durationPresets?: { label: string, minutes: number }[];
     hiddenCommands?: string[];
     prefillStartTimeOnTodayClick?: boolean;
@@ -215,6 +217,8 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     enableFiveMinIntervals: true,
     replaceHomepageWithSidecards: false,
     disableTouchSupport: false,
+    mobileTwoColumnGrid: true,
+    mobileDayDateFormat: 'ddd D',
     durationPresets: [
         { label: '1m', minutes: 1 },
         { label: '3m', minutes: 3 },

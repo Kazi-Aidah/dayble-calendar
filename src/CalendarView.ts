@@ -918,6 +918,71 @@ export default class DaybleCalendarView extends ItemView {
         void this.loadAllEntries().then(() => { void this.render(); });
     }
 
+    /** True when Obsidian is running on a mobile device (.is-mobile on <body> or <html>). */
+    private isMobileDevice(): boolean {
+        return document.body.classList.contains('is-mobile')
+            || document.documentElement.classList.contains('is-mobile');
+    }
+
+    /**
+     * The two-column layout is forced when the setting is on AND the screen is either
+     * running on mobile (.is-mobile) or very narrow (<= 700px, the same breakpoint the
+     * plugin uses for its mobile header layout).
+     */
+    private isMobileTwoColumnActive(): boolean {
+        if (!this.plugin.settings.mobileTwoColumnGrid) return false;
+        return this.isMobileDevice() || window.innerWidth <= 700;
+    }
+
+    /**
+     * Obsidian's mobile navbar floats over the bottom of the view, which hides the last row
+     * of the grid. Give the calendar scroller extra bottom padding (forced from JS so it
+     * doesn't depend on stylesheet order), including the device's safe-area inset.
+     */
+    private applyMobileBottomPadding(): void {
+        if (!this.calendarEl) return;
+        if (this.isMobileDevice()) {
+            this.calendarEl.setCssProps({
+                'padding-bottom': 'calc(var(--dayble-mobile-bottom-pad, 56px) + env(safe-area-inset-bottom, 0px))'
+            });
+        } else {
+            this.calendarEl.style.removeProperty('padding-bottom');
+        }
+    }
+
+    /**
+     * Forces the 2-column template straight onto the grid element as an inline style so it
+     * always wins over the base 7-column CSS. Cleared (back to the stylesheet) when inactive.
+     */
+    private setMobileTwoColumnGridStyles(active: boolean): void {
+        if (!this.gridEl) return;
+        if (active) {
+            this.gridEl.setCssProps({
+                'grid-template-columns': 'repeat(2, minmax(var(--dayble-cell-min-width, 0px), 1fr))',
+                // The weekday header row is hidden in this mode, so don't pull the grid under the toolbar
+                'margin-top': '0px'
+            });
+        } else {
+            this.gridEl.style.removeProperty('grid-template-columns');
+            this.gridEl.style.removeProperty('margin-top');
+        }
+    }
+
+    /**
+     * Day number text for the mobile two-column layout, formatted with the user's
+     * moment format ('ddd D' -> "SUN 1"). Falls back to the plain day of month.
+     */
+    private formatMobileDayNumber(date: Date): string {
+        const fallback = String(date.getDate());
+        const fmt = this.plugin.settings.mobileDayDateFormat?.trim();
+        if (!fmt) return fallback;
+        try {
+            return moment(date).format(fmt) || fallback;
+        } catch {
+            return fallback;
+        }
+    }
+
     async render(titleEl?: HTMLElement) {
         if (!this.gridEl || !this.calendarEl) return;
         if (this.dayModeTodayModal) {
@@ -945,6 +1010,11 @@ export default class DaybleCalendarView extends ItemView {
             } else {
                 this.rootEl.style.removeProperty('--dayble-cell-min-width');
             }
+            if (this.isMobileTwoColumnActive()) {
+                this.rootEl.addClass('dayble-mobile-2col');
+            } else {
+                this.rootEl.removeClass('dayble-mobile-2col');
+            }
         }
         if (this.weeklyNotesEl) {
             this.weeklyNotesEl.remove();
@@ -958,6 +1028,14 @@ export default class DaybleCalendarView extends ItemView {
         const viewClasses = ['dayble-week-mode', 'dayble-3day-mode', 'dayble-day-mode', 'dayble-agenda-mode', 'dayble-month-mode'];
         this.gridEl.removeClass(...viewClasses);
         this.calendarEl.removeClass(...viewClasses);
+
+        // Force the 2-column layout as an inline style on mobile (.is-mobile) or very narrow
+        // screens; month + week only, every other view clears it back to the stylesheet.
+        this.setMobileTwoColumnGridStyles(
+            (view === 'Month' || view === 'Week') && this.isMobileTwoColumnActive()
+        );
+        // Keep the last row clear of the floating mobile navbar.
+        this.applyMobileBottomPadding();
 
         if (view === 'Week') {
             this.gridEl.addClass('dayble-week-mode');
@@ -1195,11 +1273,13 @@ export default class DaybleCalendarView extends ItemView {
         const start = startOfWeek;
         const expandedEvents = this.getExpandedEvents(moment(start), moment(endOfWeek));
 
-        // Header
-        const header = this.weekHeaderEl.createDiv({ cls: 'dayble-grid-header' });
-        const days = ['sun','mon','tue','wed','thu','fri','sat'];
-        const ordered = days.slice(weekStart).concat(days.slice(0, weekStart));
-        ordered.forEach(d => header.createDiv({ text: d, cls: 'dayble-grid-header-cell' }));
+        // Header (skipped in the mobile two-column layout, where the weekday moves onto each date)
+        if (!this.isMobileTwoColumnActive()) {
+            const header = this.weekHeaderEl.createDiv({ cls: 'dayble-grid-header' });
+            const days = ['sun','mon','tue','wed','thu','fri','sat'];
+            const ordered = days.slice(weekStart).concat(days.slice(0, weekStart));
+            ordered.forEach(d => header.createDiv({ text: d, cls: 'dayble-grid-header-cell' }));
+        }
 
         // Filter long events for week view
         // let longEventsPreset = this.events.filter(ev => ev.startDate && ev.endDate && ev.startDate !== ev.endDate);
@@ -1235,7 +1315,10 @@ export default class DaybleCalendarView extends ItemView {
             cell.setAttr('data-date', fullDate);
 
             const dayHeader = cell.createDiv({ cls: 'dayble-day-header' });
-            const weekDayNumberEl = dayHeader.createDiv({ cls: 'dayble-day-number', text: String(d.getDate()) });
+            const dayLabel = this.isMobileTwoColumnActive()
+                ? this.formatMobileDayNumber(d)
+                : String(d.getDate());
+            const weekDayNumberEl = dayHeader.createDiv({ cls: 'dayble-day-number', text: dayLabel });
             this.attachDailyNoteOpener(weekDayNumberEl, fullDate);
 
             const t = new Date();
@@ -1688,10 +1771,12 @@ export default class DaybleCalendarView extends ItemView {
         const daysInMonth = new Date(y, m + 1, 0).getDate();
         const leading = (firstDay - weekStart + 7) % 7;
         this.weekHeaderEl.empty();
-        const header = this.weekHeaderEl.createDiv({ cls: 'dayble-grid-header' });
-        const days = ['sun','mon','tue','wed','thu','fri','sat'];
-        const ordered = days.slice(weekStart).concat(days.slice(0, weekStart));
-        ordered.forEach(d => header.createDiv({ text: d, cls: 'dayble-grid-header-cell' }));
+        if (!this.isMobileTwoColumnActive()) {
+            const header = this.weekHeaderEl.createDiv({ cls: 'dayble-grid-header' });
+            const days = ['sun','mon','tue','wed','thu','fri','sat'];
+            const ordered = days.slice(weekStart).concat(days.slice(0, weekStart));
+            ordered.forEach(d => header.createDiv({ text: d, cls: 'dayble-grid-header-cell' }));
+        }
 
         const gridStart = moment(new Date(y, m, 1)).subtract(leading, 'days');
         const gridEnd = gridStart.clone().add(41, 'days');
@@ -1724,7 +1809,10 @@ export default class DaybleCalendarView extends ItemView {
             const cell = this.gridEl.createDiv({ cls: 'dayble-day' });
             cell.setAttr('data-date', fullDate);
             const dayHeader = cell.createDiv({ cls: 'dayble-day-header' });
-            const monthDayNumberEl = dayHeader.createDiv({ cls: 'dayble-day-number', text: String(day) });
+            const monthDayLabel = this.isMobileTwoColumnActive()
+                ? this.formatMobileDayNumber(new Date(y, m, day))
+                : String(day);
+            const monthDayNumberEl = dayHeader.createDiv({ cls: 'dayble-day-number', text: monthDayLabel });
             this.attachDailyNoteOpener(monthDayNumberEl, fullDate);
             const t = new Date();
             const todayStr = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;

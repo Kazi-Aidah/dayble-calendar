@@ -351,6 +351,13 @@
     overflow-x: hidden;
 }
 
+/* Mobile: Obsidian's navbar floats over the bottom of the view, so pad the scroller so the
+   last row can be scrolled clear of it. JS forces the same value inline
+   (applyMobileBottomPadding); override --dayble-mobile-bottom-pad in a snippet to tune it. */
+body.is-mobile .dayble-calendar {
+    padding-bottom: calc(var(--dayble-mobile-bottom-pad, 56px) + env(safe-area-inset-bottom, 0px));
+}
+
 .dayble-calendar.dayble-day-mode .dayble-grid,
 .dayble-calendar.dayble-3day-mode .dayble-grid,
 .dayble-calendar.dayble-agenda-mode .dayble-grid {
@@ -536,6 +543,14 @@
     letter-spacing: 0.2em;
     margin-bottom: 0px !important;
     min-width: var(--dayble-cell-min-width, 0px);
+}
+
+/* Mobile / very narrow two-column layout (setting: "Two-column grid on mobile").
+   The grid template itself is forced from JS as an inline style (see
+   setMobileTwoColumnGridStyles) so it wins over the 7-column rule above; this block only
+   keeps the weekday header row collapsed when the JS hasn't rendered it yet. */
+.dayble-root.dayble-mobile-2col .dayble-weekdays {
+    min-height: 0;
 }
 
 .dayble-day {
