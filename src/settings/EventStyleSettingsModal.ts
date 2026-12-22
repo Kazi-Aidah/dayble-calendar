@@ -260,7 +260,7 @@ export default class EventStyleSettingsModal extends Modal {
 
             // Icon placement
             const placement = settings.iconPlacement ?? 'left';
-            const showIcon = placement !== 'none';
+            const showIcon = placement !== 'none' && placement !== 'hidden';
             const iconToUse = this.category.icon || 'clock';
 
             eventIcon.setCssStyles({ display: showIcon ? 'block' : 'none' });

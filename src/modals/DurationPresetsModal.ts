@@ -1,4 +1,4 @@
-import { App, Modal } from 'obsidian';
+import { App, Modal, setIcon } from 'obsidian';
 import { DEFAULT_SETTINGS } from '../types';
 import type DaybleCalendarPlugin from '../plugin';
 
@@ -7,19 +7,20 @@ export interface DurationPreset {
     minutes: number;
 }
 
-/** Parse duration strings like "1m", "1h", "20s", "1h30m", "2h25m" into minutes. */
+/** Parse duration strings like "1m", "1h", "20s", "1h30m", or "2d" into minutes. */
 function parseDurationInput(text: string): number | null {
     const trimmed = text.trim();
     if (!trimmed) return null;
-    if (!/^(\d+\s*[mhs]\s*)+$/i.test(trimmed)) return null;
+    if (!/^(\d+\s*[mhsd]\s*)+$/i.test(trimmed)) return null;
     let total = 0;
-    const re = /(\d+)\s*([mhs])/gi;
+    const re = /(\d+)\s*([mhsd])/gi;
     let match: RegExpExecArray | null;
     while ((match = re.exec(trimmed)) !== null) {
         const value = parseInt(match[1], 10);
         const unit = match[2].toLowerCase();
         if (unit === 'm') total += value;
         else if (unit === 'h') total += value * 60;
+        else if (unit === 'd') total += value * 1440;
         else if (unit === 's') total += value / 60;
     }
     const minutes = Math.round(total);
@@ -35,13 +36,16 @@ function sortPresets(presets: DurationPreset[]): DurationPreset[] {
     return [...byMinutes.values()].sort((a, b) => a.minutes - b.minutes);
 }
 
-/** Format minutes back into a compact "1h 30m" style string for display. */
-function formatMinutes(minutes: number): string {
-    const h = Math.floor(minutes / 60);
-    const m = minutes % 60;
-    if (h && m) return `${h}h ${m}m`;
-    if (h) return `${h}h`;
-    return `${m}m`;
+function formatDuration(minutes: number): string {
+    const days = Math.floor(minutes / 1440);
+    const rem = minutes % 1440;
+    const hours = Math.floor(rem / 60);
+    const mins = rem % 60;
+    const parts: string[] = [];
+    if (days > 0) parts.push(`${days}d`);
+    if (hours > 0) parts.push(`${hours}h`);
+    if (mins > 0) parts.push(`${mins}m`);
+    return parts.join(' ') || '0m';
 }
 
 /** Modal to edit/add/delete duration presets used in the event duration dropdown. */
@@ -65,37 +69,80 @@ export default class DurationPresetsModal extends Modal {
 
         contentEl.createEl('h2', { text: 'Duration presets', cls: 'dayble-duration-presets-title' });
         contentEl.createEl('p', {
-            text: 'Edit the duration options shown in the event duration dropdown. Enter each as a single value like 1m, 1h, 20s, 1h 30m, or 2h 25m.',
+            text: 'Enter durations like 1h 30m, 45m, or 2d.',
             cls: 'dayble-duration-presets-desc'
         });
 
-        // Wrapper constrains height so the list can scroll while the Add row stays pinned at the bottom.
-        const wrapper = contentEl.createDiv({ cls: 'dayble-duration-presets-wrapper' });
-
-        this.listEl = wrapper.createDiv({ cls: 'dayble-duration-presets-list' });
-
-        // Add row pinned to the bottom of the wrapper (does not scroll with the list).
-        const addRow = wrapper.createDiv({ cls: 'dayble-duration-presets-row dayble-duration-presets-add-row' });
-
+        const addRow = contentEl.createDiv({ cls: 'dayble-duration-presets-add' });
         this.addInput = addRow.createEl('input', {
             type: 'text',
-            cls: 'dayble-input dayble-duration-presets-value',
-            attr: { placeholder: 'e.g. 2h' }
+            cls: 'dayble-input dayble-duration-presets-add-input',
+            attr: {
+                placeholder: 'Add duration (e.g. 1h 30m)',
+                'aria-label': 'Add duration preset'
+            }
+        });
+        const addBtn = addRow.createEl('button', { text: 'Add', cls: 'mod-cta' });
+        const addHint = addRow.createDiv({
+            cls: 'dayble-duration-presets-hint',
+            attr: { 'aria-live': 'polite' }
         });
 
-        const addBtn = addRow.createEl('button', { text: 'Add', cls: 'dayble-btn mod-cta db-btn' });
-        addBtn.onclick = () => {
-            const minutes = parseDurationInput(this.addInput.value);
+        const updateAddState = () => {
+            const raw = this.addInput.value.trim();
+            if (!raw) {
+                addHint.textContent = '';
+                addHint.removeClass('is-invalid');
+                addBtn.disabled = true;
+                return;
+            }
+            const minutes = parseDurationInput(raw);
+            const existing = this.plugin.settings.durationPresets ?? DEFAULT_SETTINGS.durationPresets;
+            if (minutes === null) {
+                addHint.textContent = 'Invalid duration. Use m, h, d, or s.';
+                addHint.addClass('is-invalid');
+                addBtn.disabled = true;
+                return;
+            }
+            if (existing.some(p => p.minutes === minutes)) {
+                addHint.textContent = 'That duration already exists.';
+                addHint.addClass('is-invalid');
+                addBtn.disabled = true;
+                return;
+            }
+            addHint.textContent = `Adds ${formatDuration(minutes)}`;
+            addHint.removeClass('is-invalid');
+            addBtn.disabled = false;
+        };
+
+        const addPreset = () => {
+            const raw = this.addInput.value.trim();
+            const minutes = parseDurationInput(raw);
             if (minutes === null) return;
-            const label = this.addInput.value.trim();
             const next = [...(this.plugin.settings.durationPresets ?? DEFAULT_SETTINGS.durationPresets)];
-            next.push({ label, minutes });
+            if (next.some(p => p.minutes === minutes)) {
+                updateAddState();
+                return;
+            }
+            next.push({ label: raw, minutes });
             this.plugin.settings.durationPresets = sortPresets(next);
             void this.plugin.saveSettings();
             this.addInput.value = '';
+            updateAddState();
             this.render();
         };
 
+        addBtn.disabled = true;
+        this.addInput.addEventListener('input', updateAddState);
+        this.addInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                if (!addBtn.disabled) addPreset();
+            }
+        });
+        addBtn.onclick = addPreset;
+
+        this.listEl = contentEl.createDiv({ cls: 'dayble-duration-presets-list' });
         this.render();
 
         // Footer
@@ -106,20 +153,24 @@ export default class DurationPresetsModal extends Modal {
         const right = footer.createDiv({ cls: 'dayble-modal-footer-right' });
         right.addClass('db-modal-footer-right');
 
-        const resetBtn = left.createEl('button', { text: 'Reset to defaults', cls: 'dayble-btn dayble-cancel db-btn' });
+        const resetBtn = left.createEl('button', { text: 'Reset to defaults', cls: 'mod-warning' });
         resetBtn.onclick = async () => {
             this.plugin.settings.durationPresets = [...DEFAULT_SETTINGS.durationPresets];
             await this.plugin.saveSettings();
             this.render();
         };
 
-        const closeBtn = right.createEl('button', { text: 'Done', cls: 'dayble-btn mod-cta db-btn' });
+        const closeBtn = right.createEl('button', { text: 'Done', cls: 'mod-cta' });
         closeBtn.onclick = () => this.close();
     }
 
     render(): void {
         this.listEl.empty();
         const presets = [...(this.plugin.settings.durationPresets ?? DEFAULT_SETTINGS.durationPresets)];
+        if (presets.length === 0) {
+            this.listEl.createDiv({ cls: 'dayble-duration-presets-empty', text: 'No duration presets yet.' });
+            return;
+        }
 
         presets.forEach((preset, idx) => {
             const row = this.listEl.createDiv({ cls: 'dayble-duration-presets-row' });
@@ -127,23 +178,46 @@ export default class DurationPresetsModal extends Modal {
             const input = row.createEl('input', {
                 type: 'text',
                 cls: 'dayble-input dayble-duration-presets-value',
-                attr: { placeholder: 'e.g. 2h 25m' }
+                attr: {
+                    placeholder: 'Example: 2h 25m',
+                    'aria-label': `Duration preset ${idx + 1}`
+                }
             });
             input.value = preset.label;
 
-            input.onchange = () => {
-                const v = parseDurationInput(input.value);
-                if (v !== null) {
-                    preset.label = input.value.trim();
-                    preset.minutes = v;
-                    this.plugin.settings.durationPresets = sortPresets(presets);
-                    void this.plugin.saveSettings();
-                } else {
-                    input.value = preset.label;
+            const delBtn = row.createEl('button', {
+                cls: 'clickable-icon dayble-duration-presets-delete',
+                attr: {
+                    type: 'button',
+                    'aria-label': `Delete ${formatDuration(preset.minutes)} preset`,
+                    title: 'Delete preset'
                 }
+            });
+            setIcon(delBtn, 'trash');
+
+            const commit = () => {
+                const raw = input.value.trim();
+                const minutes = parseDurationInput(raw);
+                const duplicate = minutes !== null && presets.some((p, i) => i !== idx && p.minutes === minutes);
+                if (minutes === null || duplicate) {
+                    input.value = preset.label;
+                    return;
+                }
+                if (minutes === preset.minutes && raw === preset.label) return;
+                preset.label = raw;
+                preset.minutes = minutes;
+                this.plugin.settings.durationPresets = sortPresets(presets);
+                void this.plugin.saveSettings();
+                this.render();
             };
 
-            const delBtn = row.createEl('button', { text: 'Delete', cls: 'dayble-btn dayble-delete db-btn' });
+            input.addEventListener('change', commit);
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    input.blur();
+                }
+            });
             delBtn.onclick = async () => {
                 presets.splice(idx, 1);
                 this.plugin.settings.durationPresets = sortPresets(presets);

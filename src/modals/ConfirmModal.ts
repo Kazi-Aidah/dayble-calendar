@@ -33,7 +33,7 @@ export default class ConfirmModal extends Modal {
         if (this.options.description) {
             const desc = c.createEl('div', { cls: 'dayble-confirm-description' });
             desc.textContent = this.options.description;
-            desc.setCssStyles({ 'margin-bottom': '16px', 'opacity': '0.8', 'font-size': '14px' });
+            desc.setCssStyles({ marginBottom: '16px', opacity: '0.8', fontSize: '14px' });
         }
 
         const row = c.createDiv('dayble-modal-row-end');

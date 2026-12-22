@@ -18,16 +18,14 @@ export default class ColorSwatchesModal extends Modal {
 
         this.modalEl.addClass('dayble-modal');
         this.modalEl.addClass('dayble-color-swatches-modal');
-        this.modalEl.style.maxWidth = '700px';
+        this.modalEl.setCssProps({ maxWidth: '700px' });
 
         // Heading
         const header = contentEl.createDiv();
-        const title = header.createEl('h2', { text: 'Color Swatches' });
-        title.style.margin = '0 0 4px 0';
-        const desc = header.createEl('p', { text: 'Add, edit and preview your color swatches.' });
-        desc.style.margin = '0 0 16px 0';
-        desc.style.opacity = '0.7';
-        desc.style.fontSize = '14px';
+        const title = header.createEl('h2', { text: 'Color swatches' });
+        title.setCssProps({ margin: '0 0 4px 0' });
+        const desc = header.createEl('p', { text: 'Add, edit, and preview color swatches.' });
+        desc.setCssProps({ margin: '0 0 16px 0', opacity: '0.7', fontSize: '14px' });
 
         // Colors container
         const colorsList = contentEl.createDiv();
@@ -168,7 +166,8 @@ export default class ColorSwatchesModal extends Modal {
 
                     if (navigator.vibrate) navigator.vibrate(50);
 
-                    const ghost = document.body.createDiv({ cls: 'drag-reorder-ghost' });
+                    const doc = wrap.ownerDocument;
+                    const ghost = doc.body.createDiv({ cls: 'drag-reorder-ghost' });
                     const clone = wrap.cloneNode(true) as HTMLElement;
 
                     const originalInputs = wrap.querySelectorAll('input');
@@ -200,7 +199,7 @@ export default class ColorSwatchesModal extends Modal {
                             'top': `${currentY - offsetY}px`
                         });
 
-                        const target = document.elementFromPoint(currentX, currentY);
+                        const target = doc.elementFromPoint(currentX, currentY);
                         const targetRow = target ? target.closest('.dayble-color-group') : null;
 
                         if (targetRow && targetRow !== wrap && targetRow.parentNode === row) {
@@ -215,8 +214,8 @@ export default class ColorSwatchesModal extends Modal {
                     };
 
                     const endDrag = async () => {
-                        document.removeEventListener('mousemove', onMouseMove);
-                        document.removeEventListener('mouseup', onMouseUp);
+                        doc.removeEventListener('mousemove', onMouseMove);
+                        doc.removeEventListener('mouseup', onMouseUp);
                         ghost.remove();
                         wrap.classList.remove('drag-ghost-hidden');
                         await updateAll();
@@ -225,8 +224,8 @@ export default class ColorSwatchesModal extends Modal {
                     const onMouseMove = (moveEvent: MouseEvent) => { moveEvent.preventDefault(); moveGhost(moveEvent.clientX, moveEvent.clientY); };
                     const onMouseUp = () => { void endDrag(); };
 
-                    document.addEventListener('mousemove', onMouseMove);
-                    document.addEventListener('mouseup', onMouseUp);
+                    doc.addEventListener('mousemove', onMouseMove);
+                    doc.addEventListener('mouseup', onMouseUp);
 
                     return { moveGhost, endDrag };
                 };

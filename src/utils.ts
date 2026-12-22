@@ -1,4 +1,4 @@
-import { App, TFile, getIconIds, createEl } from 'obsidian';
+import { App, TFile, getIconIds, normalizePath, sanitizeHTMLToDom } from 'obsidian';
 
 declare const globalThis: { activeWindow?: Window; activeDocument?: Document };
 
@@ -59,50 +59,53 @@ export function hexToRgba(hex: string, alpha: number): string {
     return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`;
 }
 
-function sanitizeHtml(html: string): string {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(html, 'text/html');
-    if (!doc.body) return '';
-    const elements = doc.body.querySelectorAll('*');
-    const allowedTags = new Set(['p','br','strong','b','em','i','u','s','del','strike','mark','code','pre','blockquote','h1','h2','h3','h4','h5','h6','ul','ol','li','a','img','table','thead','tbody','tr','th','td','hr','span','div','section','article']);
-    elements.forEach(el => {
-        const tag = el.tagName.toLowerCase();
-        if (!allowedTags.has(tag)) {
-            el.remove();
-            return;
-        }
-        const attrs = Array.from(el.attributes);
-        attrs.forEach(attr => {
-            const name = attr.name.toLowerCase();
-            if (name.startsWith('on') || name === 'javascript' || attr.value.toLowerCase().startsWith('javascript:') || attr.value.toLowerCase().startsWith('data:text/html')) {
-                el.removeAttribute(attr.name);
-            }
-        });
-    });
-    return doc.body ? doc.body.innerHTML : '';
+function escapeHtml(value: string): string {
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 
-export function renderMarkdown(text: string, element: HTMLElement, app?: App): void {
-    // Simple markdown rendering: headings, bold, italic, links, code, strikethrough, highlight, blockquote, images
-    // NOTE: We do NOT escape HTML to allow users to use HTML tags directly (e.g., <u>underline</u>)
-    let html = text
+/**
+ * Converts lightweight markdown to HTML. Raw HTML is intentionally kept (documented
+ * feature: <u>, <span>, etc. in event text); the output must always be passed through
+ * Obsidian's sanitizeHTMLToDom before being inserted into the DOM.
+ */
+export function markdownToHtml(text: string, resolveImage?: (target: string) => string): string {
+    const codeBlocks: string[] = [];
+    const inlineCodes: string[] = [];
+    const stash = (store: string[], html: string, kind: 'B' | 'I') => {
+        store.push(html);
+        return `\uE000${kind}${store.length - 1}\uE001`;
+    };
+    let html = String(text ?? '').replace(/\r\n?/g, '\n');
+    // Code first, so markdown syntax inside code stays literal.
+    html = html.replace(/```([\s\S]*?)```/g, (_m, code: string) =>
+        stash(codeBlocks, `<pre class="dayble-code-block"><code>${escapeHtml(code)}</code></pre>`, 'B'));
+    html = html.replace(/`([^`\n]+)`/g, (_m, code: string) =>
+        stash(inlineCodes, `<code class="dayble-inline-code">${escapeHtml(code)}</code>`, 'I'));
+
+    const resolve = (target: string) => (resolveImage ? resolveImage(target) : target);
+    html = html
         // Obsidian wiki-style images ![[image.png]]
-        .replace(/!\[\[([^\]]+)\]\]/g, (match, filename) => {
-            const imageUrl = app ? resolveImagePath(filename, app) : filename;
-            return `<img src="${imageUrl}" alt="${filename}" class="dayble-embed-image">`;
+        .replace(/!\[\[([^\]]+)\]\]/g, (_m, inner: string) => {
+            const target = inner.split('|')[0].split('#')[0].trim();
+            return `<img src="${escapeHtml(resolve(target))}" alt="${escapeHtml(inner)}" class="dayble-embed-image">`;
         })
         // Markdown images ![alt](url)
-        .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (match, alt, src) => {
-            const imageUrl = app ? resolveImagePath(src, app) : src;
-            return `<img src="${imageUrl}" alt="${alt}" class="dayble-embed-image">`;
+        .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_m, alt: string, src: string) => {
+            const cleanSrc = src.trim();
+            return `<img src="${escapeHtml(resolve(cleanSrc))}" alt="${escapeHtml(alt)}" class="dayble-embed-image">`;
         })
         // Headings #..######
-        .replace(/^######\s+(.+)$/gm, '<h6>$1</h6>')
-        .replace(/^#####\s+(.+)$/gm, '<h5>$1</h5>')
-        .replace(/^####\s+(.+)$/gm, '<h4>$1</h4>')
-        .replace(/^###\s+(.+)$/gm, '<h3>$1</h3>')
-        .replace(/^##\s+(.+)$/gm, '<h2>$1</h2>')
-        .replace(/^#\s+(.+)$/gm, '<h1>$1</h1>')
+        .replace(/^######[ \t]+(.+)$/gm, '<h6>$1</h6>')
+        .replace(/^#####[ \t]+(.+)$/gm, '<h5>$1</h5>')
+        .replace(/^####[ \t]+(.+)$/gm, '<h4>$1</h4>')
+        .replace(/^###[ \t]+(.+)$/gm, '<h3>$1</h3>')
+        .replace(/^##[ \t]+(.+)$/gm, '<h2>$1</h2>')
+        .replace(/^#[ \t]+(.+)$/gm, '<h1>$1</h1>')
         // Bold **text** and __text__
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/__(.+?)__/g, '<strong>$1</strong>')
@@ -114,57 +117,103 @@ export function renderMarkdown(text: string, element: HTMLElement, app?: App): v
         // Highlight ==text==
         .replace(/==(.+?)==/g, '<mark>$1</mark>')
         // Blockquote lines starting with >
-        .replace(/^&gt;[ \t]*(.+)$/gm, '<blockquote>$1</blockquote>')
-        // Code `text` and ```blocks```
-        .replace(/`([^`]+)`/g, '<code class="dayble-inline-code">$1</code>')
-        .replace(/```([\s\S]*?)```/g, '<pre class="dayble-code-block"><code>$1</code></pre>')
+        .replace(/^[ \t]*>[ \t]?(.*)$/gm, '<blockquote>$1</blockquote>')
         // Links [[target|alias]] and [text](url)
-        .replace(/\[\[([^[\]]+)\]\]/g, (m, inner) => {
+        .replace(/\[\[([^[\]]+)\]\]/g, (_m, inner: string) => {
             const parts = String(inner).split('|');
-            const target = parts[0];
-            const alias = parts[1] || parts[0];
-            return `<a class="internal-link dayble-internal-link" data-href="${target}">${alias}</a>`;
+            const target = parts[0].trim();
+            const alias = (parts[1] ?? parts[0]).trim();
+            return `<a class="internal-link dayble-internal-link" data-href="${escapeHtml(target)}">${escapeHtml(alias)}</a>`;
         })
-        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" class="dayble-external-link">$1</a>')
+        .replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_m, label: string, href: string) => {
+            const safeHref = /^(https?:|mailto:|obsidian:)/i.test(href) || href.startsWith('#') || href.startsWith('/')
+                ? href
+                : '#';
+            return `<a href="${escapeHtml(safeHref)}" class="dayble-external-link">${label}</a>`;
+        })
         // Line breaks
         .replace(/\n/g, '<br>');
 
-    const safeHtml = sanitizeHtml(html);
-    element.replaceChildren(document.createRange().createContextualFragment(safeHtml));
+    html = html.replace(/\uE000I(\d+)\uE001/g, (_m, i: string) => inlineCodes[Number(i)] ?? '');
+    html = html.replace(/\uE000B(\d+)\uE001/g, (_m, i: string) => codeBlocks[Number(i)] ?? '');
+    return html;
+}
+
+export function renderMarkdown(text: string, element: HTMLElement, app?: App): void {
+    const html = markdownToHtml(text, app ? (target) => resolveImagePath(target, app) : undefined);
+    element.replaceChildren(sanitizeHTMLToDom(html));
 }
 
 export function resolveImagePath(imagePath: string, app: App): string {
     const raw = String(imagePath || '');
     const target = raw.split('|')[0].split('#')[0].trim();
-    const byPath = app.vault.getFileByPath(target);
+    if (!target) return '';
+    if (/^(https?:|data:|app:|file:)/i.test(target)) return target;
+    const dest = app.metadataCache?.getFirstLinkpathDest(target, '');
+    if (dest) return app.vault.getResourcePath(dest);
+    const byPath = app.vault.getFileByPath(normalizePath(target));
     if (byPath && byPath instanceof TFile) return app.vault.getResourcePath(byPath);
-    const files = app.vault.getFiles();
-    const extTarget = target.endsWith('.md') ? target.slice(0, -3) : target;
-    const found = files.find((f: TFile) => f.path.endsWith(target))
-        || files.find((f: TFile) => f.name === target)
-        || files.find((f: TFile) => f.basename === extTarget)
-        || files.find((f: TFile) => f.path.endsWith(`${extTarget}.md`));
-    if (found) return app.vault.getResourcePath(found);
     return target;
 }
 
 export function resolveNoteFile(app: App, linktext: string): TFile | null {
     const raw = String(linktext || '');
     const target = raw.split('|')[0].split('#')[0].trim();
-    const withoutMd = target.endsWith('.md') ? target.slice(0, -3) : target;
-    const byPath = app.vault.getFileByPath(target);
+    if (!target) return null;
+    const dest = app.metadataCache?.getFirstLinkpathDest(target, '');
+    if (dest) return dest;
+    const normalized = normalizePath(target);
+    const byPath = app.vault.getFileByPath(normalized);
     if (byPath && byPath instanceof TFile) return byPath;
-    const files = app.vault.getFiles();
-    const found = files.find((f: TFile) => f.path.endsWith(target))
-        || files.find((f: TFile) => f.name === target)
-        || files.find((f: TFile) => f.basename === withoutMd)
-        || files.find((f: TFile) => f.path.endsWith(`${withoutMd}.md`));
-    return found || null;
+    const withMd = normalized.endsWith('.md') ? normalized : `${normalized}.md`;
+    const byMdPath = app.vault.getFileByPath(withMd);
+    return byMdPath instanceof TFile ? byMdPath : null;
+}
+
+/** Parses a `YYYY-MM-DD` date as local midnight (avoids the UTC off-by-one of `new Date(str)`). */
+export function parseDateString(dateStr: string): Date | null {
+    const value = String(dateStr ?? '').trim();
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) {
+        if (!value) return null;
+        const parsed = new Date(value);
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const date = new Date(year, month - 1, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+        return null;
+    }
+    return date;
+}
+
+export function formatDateString(date: Date): string {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+export function addDaysToDateString(dateStr: string, delta: number): string | null {
+    const date = parseDateString(dateStr);
+    if (!date) return null;
+    date.setDate(date.getDate() + delta);
+    return formatDateString(date);
+}
+
+/** Whole-day difference (a - b), rounded so DST transitions do not shift the result. */
+export function diffDaysBetween(a: string, b: string): number {
+    const dateA = parseDateString(a);
+    const dateB = parseDateString(b);
+    if (!dateA || !dateB) return 0;
+    return Math.round((dateA.getTime() - dateB.getTime()) / 86400000);
 }
 
 export function randomId(): string {
-    const anyCrypto = window.crypto as unknown as { randomUUID?: () => string };
-    if (anyCrypto?.randomUUID) return anyCrypto.randomUUID();
+    const cryptoObj: Crypto & { randomUUID?: () => string } = activeWindow().crypto;
+    if (typeof cryptoObj?.randomUUID === 'function') return cryptoObj.randomUUID();
     return 'ev-' + Math.random().toString(36).slice(2) + '-' + Date.now();
 }
 
@@ -206,6 +255,10 @@ export function addTouchDragListeners(
     }, { passive: false });
 
     el.addEventListener('touchend', (e: TouchEvent) => {
+        onEnd(e);
+    }, { passive: false });
+
+    el.addEventListener('touchcancel', (e: TouchEvent) => {
         onEnd(e);
     }, { passive: false });
 }

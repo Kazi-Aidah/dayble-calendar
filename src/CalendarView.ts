@@ -1,9 +1,10 @@
 import { ItemView, WorkspaceLeaf, setIcon, setTooltip, Notice, Menu, normalizePath, moment, TFile, TFolder } from 'obsidian';
 import * as htmlToImage from 'html-to-image';
 import type DaybleCalendarPlugin from './plugin';
-import type { DaybleEvent, EventRecurrence } from './types';
-import { VIEW_TYPE, timeToMinutes } from './constants';
-import { chooseTextColor, hexToRgba, renderMarkdown, resolveNoteFile, randomId, baseIdOf } from './utils';
+import type { DaybleEvent, EventRecurrence, DaybleSettings } from './types';
+import { VIEW_TYPE, CALENDAR_VIEWS, timeToMinutes } from './constants';
+import { matchesRecurrence as matchRecurrence } from './recurrence';
+import { chooseTextColor, hexToRgba, renderMarkdown, resolveNoteFile, randomId, baseIdOf, parseDateString, formatDateString, addDaysToDateString, diffDaysBetween } from './utils';
 import PromptSearchModal from './modals/PromptSearchModal';
 import ImageSuggestModal from './modals/ImageSuggestModal';
 import StorageFolderNotSetModal from './modals/StorageFolderNotSetModal';
@@ -31,6 +32,7 @@ export default class DaybleCalendarView extends ItemView {
     weeklyNotes: Record<string, string> = {};
     isSelecting = false;
     isDragging = false;
+    _suppressClicksUntil = 0;
     selectionStartDate: string | null = null;
     selectionEndDate: string | null = null;
     isResizingHolder = false;
@@ -57,7 +59,9 @@ export default class DaybleCalendarView extends ItemView {
     _boundCategoryFilterKey?: (e: KeyboardEvent) => void;
     copyBtn?: HTMLButtonElement;
     saveImageBtn?: HTMLButtonElement;
-    saveTimeout: unknown;
+    saveTimeout?: number;
+    _saveChain: Promise<void> = Promise.resolve();
+    _resizeTimeout?: number;
     isResizingWeeklyNotes = false;
     weeklyNotesResizeStartY = 0;
     weeklyNotesResizeStartHeight = 0;
@@ -70,48 +74,18 @@ export default class DaybleCalendarView extends ItemView {
         super(leaf);
         this.plugin = plugin;
         this.currentDate = new Date();
-        this.plugin.registerDomEvent(window, 'resize', () => {
-            void this.render();
-        });
     }
 
     debouncedSave() {
-        if (this.saveTimeout) clearTimeout(this.saveTimeout);
-        this.saveTimeout = setTimeout(() => void this.saveAllEntries(), 1000);
+        if (this.saveTimeout !== undefined) window.clearTimeout(this.saveTimeout);
+        this.saveTimeout = window.setTimeout(() => {
+            this.saveTimeout = undefined;
+            void this.saveAllEntries();
+        }, 1000);
     }
 
     matchesRecurrence(rec: EventRecurrence, date: moment.Moment, start: moment.Moment): boolean {
-        if (!rec || rec.type === 'none') return false;
-        
-        if (rec.type === 'daily') {
-            const diff = date.diff(start, 'days');
-            return diff >= 0 && diff % (rec.interval || 1) === 0;
-        }
-        
-        if (rec.type === 'weekly') {
-            const diffWeeks = date.clone().startOf('week').diff(start.clone().startOf('week'), 'weeks');
-            if (diffWeeks < 0 || diffWeeks % (rec.interval || 1) !== 0) return false;
-            // No days selected: repeat on the anchor's weekday
-            const days = (rec.daysOfWeek && rec.daysOfWeek.length > 0) ? rec.daysOfWeek : [start.day()];
-            return days.includes(date.day());
-        }
-        
-        if (rec.type === 'monthly') {
-            const days = rec.daysOfWeek || [];
-            const matchesDayOfWeek = days.length > 0 && days.includes(date.day());
-            const matchesDate = date.date() === (rec.monthDate || start.date());
-            
-            if (rec.monthlyMode === 'days') return days.length > 0 ? matchesDayOfWeek : matchesDate;
-            if (rec.monthlyMode === 'date') return matchesDate;
-            
-            return matchesDayOfWeek || matchesDate;
-        }
-        
-        if (rec.type === 'yearly') {
-            return date.month() === start.month() && date.date() === (rec.monthDate || start.date());
-        }
-        
-        return false;
+        return matchRecurrence(rec, date, start);
     }
 
     /** Categories deselected in the header filter. Empty/undefined means nothing is hidden. */
@@ -125,6 +99,13 @@ export default class DaybleCalendarView extends ItemView {
         if (!hidden || hidden.length === 0) return true;
         if (!ev.categoryId) return true;
         return !hidden.includes(ev.categoryId);
+    }
+
+    private getEffectiveIconPlacement(isWeekView: boolean): string {
+        const settings = this.plugin.settings;
+        const scoped = isWeekView ? settings.weekIconPlacement : undefined;
+        if (scoped && scoped !== 'inherit') return scoped;
+        return settings.iconPlacement || 'left';
     }
 
     getExpandedEvents(startRange: moment.Moment, endRange: moment.Moment): DaybleEvent[] {
@@ -269,6 +250,29 @@ export default class DaybleCalendarView extends ItemView {
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return 'Dayble calendar'; }
     getIcon() { return 'calendar-heart'; }
+
+    private getEffectiveCalendarView(): NonNullable<DaybleSettings['calendarView']> {
+        const requested = this.plugin.settings.calendarView || (this.plugin.settings.calendarWeekActive ? 'Week' : 'Month');
+        const hidden = this.plugin.settings.hiddenViews || [];
+        const available = CALENDAR_VIEWS.filter(v => !hidden.includes(v.value));
+        if (available.length === 0) return requested;
+        return available.some(v => v.value === requested) ? requested : available[0].value;
+    }
+
+    private getAvailableCalendarViews() {
+        const hidden = this.plugin.settings.hiddenViews || [];
+        const available = CALENDAR_VIEWS.filter(v => !hidden.includes(v.value));
+        return available.length ? available : CALENDAR_VIEWS;
+    }
+
+    /** Opens Obsidian's settings on this plugin's tab (app.setting is not in the public typings). */
+    private openPluginSettingsTab(): void {
+        const appWithSetting = this.app as typeof this.app & {
+            setting?: { open(): void; openTabById(id: string): void };
+        };
+        appWithSetting.setting?.open();
+        appWithSetting.setting?.openTabById(this.plugin.manifest.id);
+    }
     
     getMonthDataFilePath(): string {
         const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 
@@ -280,6 +284,14 @@ export default class DaybleCalendarView extends ItemView {
     }
 
     async onOpen() {
+        // Debounced and tied to this view's lifecycle (auto-removed when the view closes).
+        this.registerEvent(this.app.workspace.on('resize', () => {
+            if (this._resizeTimeout !== undefined) window.clearTimeout(this._resizeTimeout);
+            this._resizeTimeout = window.setTimeout(() => {
+                this._resizeTimeout = undefined;
+                void this.render();
+            }, 150);
+        }));
         this.rootEl = this.containerEl.createDiv({ cls: 'dayble-root' });
         this.rootEl.setCssProps({
             '--event-border-radius': `${this.plugin.settings.eventBorderRadius ?? 6}px`,
@@ -321,12 +333,13 @@ export default class DaybleCalendarView extends ItemView {
         const viewSelect = document.createElement('select');
         this.viewSelectEl = viewSelect;
         viewSelect.className = 'dayble-view-select';
-        ['Month', 'Week', '3day', 'Day', 'Agenda'].forEach(mode => {
-            const opt = viewSelect.createEl('option', { text: mode, value: mode });
-            if (this.plugin.settings.calendarView === mode) opt.selected = true;
+        const currentView = this.getEffectiveCalendarView();
+        this.getAvailableCalendarViews().forEach(({ value: mode, label }) => {
+            const opt = viewSelect.createEl('option', { text: label, value: mode });
+            if (currentView === mode) opt.selected = true;
         });
         viewSelect.onchange = async () => {
-            this.plugin.settings.calendarView = viewSelect.value as unknown;
+            this.plugin.settings.calendarView = viewSelect.value as DaybleSettings['calendarView'];
             this.plugin.settings.calendarWeekActive = viewSelect.value === 'Week';
             await this.plugin.saveSettings();
             void this.render();
@@ -340,7 +353,7 @@ export default class DaybleCalendarView extends ItemView {
             
             if (newIndex !== currentIndex) {
                 viewSelect.selectedIndex = newIndex;
-                this.plugin.settings.calendarView = viewSelect.value as unknown;
+                this.plugin.settings.calendarView = viewSelect.value as DaybleSettings['calendarView'];
                 this.plugin.settings.calendarWeekActive = viewSelect.value === 'Week';
                 await this.plugin.saveSettings();
                 void this.render();
@@ -395,8 +408,7 @@ export default class DaybleCalendarView extends ItemView {
         settingsBtn.className = 'dayble-btn clickable-icon dayble-header-buttons dayble-settings-toggle';
         setIcon(settingsBtn, 'settings');
         settingsBtn.onclick = () => {
-            (this.app as unknown).setting.open();
-            (this.app as unknown).setting.openTabById(this.plugin.manifest.id);
+            this.openPluginSettingsTab();
         };
         const copyBtn = document.createElement('button');
         copyBtn.className = 'dayble-btn clickable-icon dayble-header-buttons dayble-copy-toggle';
@@ -521,11 +533,13 @@ export default class DaybleCalendarView extends ItemView {
                     this.isResizingHolder = false;
                     document.removeEventListener('touchmove', onTouchMove);
                     document.removeEventListener('touchend', onTouchEnd);
+                    document.removeEventListener('touchcancel', onTouchEnd);
                     this.plugin.settings.holderWidth = this.holderEl.offsetWidth;
                     void this.plugin.saveSettings();
                 };
                 document.addEventListener('touchmove', onTouchMove, { passive: false });
                 document.addEventListener('touchend', onTouchEnd);
+                document.addEventListener('touchcancel', onTouchEnd);
             }, { passive: false });
         }
         
@@ -570,7 +584,7 @@ export default class DaybleCalendarView extends ItemView {
             if (e.deltaX !== 0) return; // Already horizontal
             if (e.shiftKey) return; // Standard horizontal scroll
             
-            const view = this.plugin.settings.calendarView;
+            const view = this.getEffectiveCalendarView();
             // For Month/Week, we often prefer horizontal scroll if min-width is set
             const isMostlyHorizontalView = view === 'Month' || view === 'Week';
             
@@ -619,7 +633,18 @@ export default class DaybleCalendarView extends ItemView {
         if (this._boundWeeklyNotesMouseUp) {
             document.removeEventListener('mouseup', this._boundWeeklyNotesMouseUp);
         }
-        await Promise.resolve();
+        if (this._resizeTimeout !== undefined) {
+            window.clearTimeout(this._resizeTimeout);
+            this._resizeTimeout = undefined;
+        }
+        // Flush a pending debounced save so closing the view never drops the last edit.
+        if (this.saveTimeout !== undefined) {
+            window.clearTimeout(this.saveTimeout);
+            this.saveTimeout = undefined;
+            await this.saveAllEntries();
+        } else {
+            await this._saveChain;
+        }
     }
 
     getRequiredFiles(): Set<string> {
@@ -633,7 +658,7 @@ export default class DaybleCalendarView extends ItemView {
             files.add(`${y}${m}.json`);
         };
 
-        const view = this.plugin.settings.calendarView || (this.plugin.settings.calendarWeekActive ? 'Week' : 'Month');
+        const view = this.getEffectiveCalendarView();
 
         // Always add current date's month
         addDate(this.currentDate);
@@ -775,7 +800,14 @@ export default class DaybleCalendarView extends ItemView {
         }
     }
 
-    async saveAllEntries() {
+    /** Saves are queued so overlapping edits can never interleave file writes. */
+    async saveAllEntries(): Promise<void> {
+        const run = this._saveChain.then(() => this.performSaveAllEntries());
+        this._saveChain = run.catch(() => undefined);
+        await run;
+    }
+
+    private async performSaveAllEntries(): Promise<void> {
         const folder = this.plugin.settings.entriesFolder?.trim();
         if (!folder) { new StorageFolderNotSetModal(this.app).open(); return; }
         try { await this.app.vault.adapter.stat(folder); }
@@ -786,12 +818,14 @@ export default class DaybleCalendarView extends ItemView {
         // those files must be rewritten (otherwise deletions in out-of-view
         // months would silently resurrect on the next load).
         for (const f of this.loadedMonthFiles) filesToSave.add(f);
-        const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 
+        const monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
                            'July', 'August', 'September', 'October', 'November', 'December'];
-                           
+
         const getFilenameForDate = (dateStr: string) => {
-             const d = new Date(dateStr);
-             if (isNaN(d.getTime())) return null;
+             // Parse date-only strings as local dates; `new Date('YYYY-MM-DD')` is UTC
+             // and lands on the previous day in negative-offset timezones.
+             const d = parseDateString(dateStr);
+             if (!d) return null;
              const y = d.getFullYear();
              const m = monthNames[d.getMonth()];
              return `${y}${m}.json`;
@@ -878,7 +912,9 @@ export default class DaybleCalendarView extends ItemView {
                 const jsonStr = JSON.stringify(data, null, 2);
                 await this.app.vault.adapter.write(file, jsonStr);
                 this._monthFileSnapshot.set(filename, unchangedKey);
-            } catch { /* intentional */ }
+            } catch (error) {
+                console.error(`Dayble Calendar: failed to save ${file}`, error);
+            }
         }
 
         const holderFile = this.plugin.getDataFilePath('holder.json');
@@ -889,7 +925,9 @@ export default class DaybleCalendarView extends ItemView {
             };
             const hjsonStr = JSON.stringify(hdata, null, 2);
             await this.app.vault.adapter.write(holderFile, hjsonStr);
-        } catch { /* intentional */ }
+        } catch (error) {
+            console.error(`Dayble Calendar: failed to save ${holderFile}`, error);
+        }
     }
 
     focusToday() {
@@ -898,7 +936,7 @@ export default class DaybleCalendarView extends ItemView {
     }
 
     shiftMonth(delta: number) {
-        const view = this.plugin.settings.calendarView || (this.plugin.settings.calendarWeekActive ? 'Week' : 'Month');
+        const view = this.getEffectiveCalendarView();
         if (view === 'Week') {
             this.currentDate.setDate(this.currentDate.getDate() + (delta * 7));
         } else if (view === '3day') {
@@ -1022,8 +1060,18 @@ export default class DaybleCalendarView extends ItemView {
         }
         // Reset grid style is handled by CSS classes and inline elements
 
-        const view = this.plugin.settings.calendarView || (this.plugin.settings.calendarWeekActive ? 'Week' : 'Month');
-        if (this.viewSelectEl) this.viewSelectEl.value = view;
+        const view = this.getEffectiveCalendarView();
+        if (this.viewSelectEl) {
+            const available = this.getAvailableCalendarViews();
+            const currentOptions = Array.from(this.viewSelectEl.options).map(opt => opt.value);
+            if (currentOptions.length !== available.length || available.some((item, index) => item.value !== currentOptions[index])) {
+                this.viewSelectEl.empty();
+                available.forEach(({ value: mode, label }) => {
+                    this.viewSelectEl.createEl('option', { text: label, value: mode });
+                });
+            }
+            this.viewSelectEl.value = view;
+        }
 
         const viewClasses = ['dayble-week-mode', 'dayble-3day-mode', 'dayble-day-mode', 'dayble-agenda-mode', 'dayble-month-mode'];
         this.gridEl.removeClass(...viewClasses);
@@ -1076,12 +1124,14 @@ export default class DaybleCalendarView extends ItemView {
             liBottomGapReduceUnits = 1 // LN new: reduce bottom gap units for LI
         } = unitParams || {};
 
+        const isWeekView = this.getEffectiveCalendarView() === 'Week';
+
         // Sort long events: earlier start date first, then longer duration first
         const sorted = [...longEvents].sort((a, b) => {
-            const startA = new Date(a.startDate).getTime();
-            const startB = new Date(b.startDate).getTime();
-            const durA = new Date(a.endDate).getTime() - startA;
-            const durB = new Date(b.endDate).getTime() - startB;
+            const startA = parseDateString(a.startDate || '')?.getTime() ?? 0;
+            const startB = parseDateString(b.startDate || '')?.getTime() ?? 0;
+            const durA = diffDaysBetween(a.endDate || '', a.startDate || '');
+            const durB = diffDaysBetween(b.endDate || '', b.startDate || '');
 
             // Longest duration first
             if (durA !== durB) return durB - durA;
@@ -1091,26 +1141,25 @@ export default class DaybleCalendarView extends ItemView {
 
         sorted.forEach(ev => {
             if (!ev.startDate || !ev.endDate) return;
-            const start = new Date(ev.startDate);
-            const end = new Date(ev.endDate);
+            const start = parseDateString(ev.startDate);
+            const end = parseDateString(ev.endDate);
+            if (!start || !end) return;
             const dates: string[] = [];
             for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-                const y = d.getFullYear();
-                const m = String(d.getMonth() + 1).padStart(2, '0');
-                const dd = String(d.getDate()).padStart(2, '0');
-                dates.push(`${y}-${m}-${dd}`);
+                dates.push(formatDateString(d));
             }
 
             const hasDescription = ev.description && ev.description.trim().length > 0;
-            const iconPlacement = this.plugin.settings.iconPlacement || 'left';
+            const iconPlacement = this.getEffectiveIconPlacement(isWeekView);
+            const iconsHidden = iconPlacement === 'none' || iconPlacement === 'hidden';
             const isVerticalIcon = (iconPlacement === 'top' || iconPlacement === 'top-left' || iconPlacement === 'top-right' || 
                                    iconPlacement === 'bottom' || iconPlacement === 'bottom-left' || iconPlacement === 'bottom-right');
             
             const category = this.plugin.settings.eventCategories?.find(c => c.id === ev.categoryId);
             const state = ev.stateId ? (this.plugin.settings.eventStates || []).find(s => s.id === ev.stateId) : null;
             const iconToUse = (state && state.icon) || ev.icon || (category?.icon || '');
-            const hasVerticalIcon = isVerticalIcon && iconToUse;
-            const hasIcon = !!iconToUse; // LN
+            const hasVerticalIcon = !iconsHidden && isVerticalIcon && iconToUse;
+            const hasIcon = !!iconToUse && !iconsHidden; // LN
 
             let extraLanes = 0;
             if (hasDescription) extraLanes += lanesPerDesc; // LN
@@ -1175,10 +1224,10 @@ export default class DaybleCalendarView extends ItemView {
      * doesn't cause an abrupt height jump.
      */
     showDropPlaceholder(cell: HTMLElement) {
-        const container = cell.querySelector('.dayble-event-container') as HTMLElement | null;
+        const container = cell.querySelector<HTMLElement>('.dayble-event-container');
         if (!container || !this.gridEl) return;
-        const dragging = this.gridEl.querySelector('.dayble-dragging') as HTMLElement | null
-            ?? document.querySelector('.dayble-holder-list .dayble-dragging') as HTMLElement | null;
+        const dragging = this.gridEl.querySelector<HTMLElement>('.dayble-dragging')
+            ?? document.querySelector<HTMLElement>('.dayble-holder-list .dayble-dragging');
         // Reordering inside the same day uses the drop indicator instead.
         if (dragging && container.contains(dragging)) return;
         // Only one placeholder at a time — remove stale ones in other cells.
@@ -1189,10 +1238,10 @@ export default class DaybleCalendarView extends ItemView {
         const h = this._dragElHeight ?? dragging?.offsetHeight ?? 32;
         const ph = document.createElement('div');
         ph.className = 'dayble-drop-placeholder';
-        ph.style.height = '0px';
+        ph.setCssProps({ height: '0px' });
         container.appendChild(ph);
         requestAnimationFrame(() => {
-            ph.style.height = `${h}px`;
+            ph.setCssProps({ height: `${h}px` });
         });
     }
 
@@ -1211,7 +1260,7 @@ export default class DaybleCalendarView extends ItemView {
     /** Animate day cells from their pre-drop heights to the new heights. */
     animateDayHeightChanges(before: Map<string, number>) {
         if (!this.gridEl) return;
-        const cells = Array.from(this.gridEl.querySelectorAll('.dayble-day[data-date]')) as HTMLElement[];
+        const cells = Array.from(this.gridEl.querySelectorAll<HTMLElement>('.dayble-day[data-date]'));
         for (const cell of cells) {
             const date = cell.dataset.date;
             if (!date) continue;
@@ -1220,12 +1269,12 @@ export default class DaybleCalendarView extends ItemView {
             const newH = cell.offsetHeight;
             if (Math.abs(newH - oldH) < 4) continue;
             try {
-                cell.style.overflow = 'hidden';
+                cell.setCssProps({ overflow: 'hidden' });
                 const anim = cell.animate(
                     [{ height: `${oldH}px` }, { height: `${newH}px` }],
                     { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
                 );
-                const cleanup = () => { cell.style.overflow = ''; cell.style.height = ''; };
+                const cleanup = () => { cell.setCssProps({ overflow: '', height: '' }); };
                 anim.onfinish = cleanup;
                 anim.oncancel = cleanup;
             } catch { /* ignore */ }
@@ -1372,16 +1421,16 @@ export default class DaybleCalendarView extends ItemView {
                 if (imgPath) {
                     const imgWrapper = container.createDiv({ cls: 'dayble-past-date-image' });
                     const img = imgWrapper.createEl('img');
-                    const file = this.app.vault.getAbstractFileByPath(imgPath);
+                    const file = this.app.vault.getFileByPath(imgPath);
                     if (file) {
-                        img.src = this.app.vault.getResourcePath(file as any);
+                        img.src = this.app.vault.getResourcePath(file);
                     }
                     imgWrapper.oncontextmenu = (e) => {
                         e.preventDefault();
                         e.stopPropagation();
                         const menu = new Menu();
                         menu.addItem((item) => {
-                            item.setTitle('Change image').setIcon('image').onClick(async () => {
+                            item.setTitle('Change image').setIcon('image').onClick(() => {
                                 const modal = new ImageSuggestModal(this.app, async (newFile) => {
                                     if (!this.plugin.settings.pastDateImages) {
                                         this.plugin.settings.pastDateImages = {};
@@ -1408,7 +1457,7 @@ export default class DaybleCalendarView extends ItemView {
                     const addBtn = container.createDiv({ cls: 'dayble-past-date-add-btn' });
                     setIcon(addBtn, 'image');
                     addBtn.setAttr('title', 'Add an image for this day');
-                    addBtn.onclick = async (e) => {
+                    addBtn.onclick = (e) => {
                         e.stopPropagation();
                         const modal = new ImageSuggestModal(this.app, async (file) => {
                             if (!this.plugin.settings.pastDateImages) {
@@ -1428,7 +1477,7 @@ export default class DaybleCalendarView extends ItemView {
                 if (this.plugin.settings.onlyShowPinnedEventsWeek) {
                     dayEvents = dayEvents.filter(e => e.pinned);
                 }
-                dayEvents.forEach(e => container.appendChild(this.createEventItem(e, false, false, false)));
+                dayEvents.forEach(e => container.appendChild(this.createEventItem(e, false, false, false, false, false, true)));
             }
             
             // Drag and Drop (reused optimized logic from month view)
@@ -1562,12 +1611,9 @@ export default class DaybleCalendarView extends ItemView {
                          // Check if moving to same day (already handled by container.ondrop)
                          if (ev.date !== fullDate || ev.startDate !== fullDate) {
                              if (ev.startDate && ev.endDate && ev.startDate !== ev.endDate) {
-                                 const span = Math.floor((new Date(ev.endDate).getTime() - new Date(ev.startDate).getTime()) / 86400000);
+                                 const span = diffDaysBetween(ev.endDate, ev.startDate);
                                  ev.startDate = fullDate;
-                                 const ns = new Date(fullDate);
-                                 const ne = new Date(ns);
-                                 ne.setDate(ns.getDate() + span);
-                                 ev.endDate = `${ne.getFullYear()}-${String(ne.getMonth() + 1).padStart(2, '0')}-${String(ne.getDate()).padStart(2, '0')}`;
+                                 ev.endDate = addDaysToDateString(fullDate, span) ?? fullDate;
                                  ev.date = undefined;
                              } else {
                                  ev.date = fullDate;
@@ -1587,6 +1633,11 @@ export default class DaybleCalendarView extends ItemView {
 
             // Interactions
             cell.onclick = async (ev) => {
+                if (Date.now() < this._suppressClicksUntil) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    return;
+                }
                 if (shouldApplyPastBehavior && pastBehavior === 'show-image') return;
                 const target = ev.target as HTMLElement;
                 // Any part of the cell that isn't an event creates an event — the day number
@@ -1611,18 +1662,8 @@ export default class DaybleCalendarView extends ItemView {
                 if (this.isSelecting && !this.isDragging) this.updateSelection(fullDate);
             };
             
-            if (!this.plugin.settings.disableTouchSupport) {
-                cell.ontouchstart = (ev) => {
-                    const target = ev.target as HTMLElement;
-                    if (target.closest('.dayble-event')) return;
-                    if (this.isDragging) return;
-                    if (shouldApplyPastBehavior && pastBehavior === 'show-image') return;
-                    this.startSelection(fullDate, cell);
-                };
-                
-                cell.ontouchmove = () => {
-                    if (this.isSelecting && !this.isDragging) this.updateSelection(fullDate);
-                };
+            if (!this.plugin.settings.disableTouchSupport && !(shouldApplyPastBehavior && pastBehavior === 'show-image')) {
+                this.addTouchRangeSelection(cell, fullDate);
             }
         }
         
@@ -1631,8 +1672,9 @@ export default class DaybleCalendarView extends ItemView {
         // Render long events
         // Prepare overlay for long events; hide it until positions are computed
         if (!this._longOverlayEl || !this._longOverlayEl.isConnected) {
-            this._longOverlayEl = this.gridEl.createDiv({ cls: 'dayble-long-overlay' });
+            this._longOverlayEl = this.gridEl.createDiv({ cls: 'dayble-long-overlay dayble-long-overlay-box' });
         } else {
+            this._longOverlayEl.addClass('dayble-long-overlay-box');
             this.gridEl.appendChild(this._longOverlayEl);
         }
         
@@ -1655,35 +1697,54 @@ export default class DaybleCalendarView extends ItemView {
             const diff = ((tDow - this.plugin.settings.weekStartDay) + 7) % 7;
             const weekStartDate = new Date(base);
             weekStartDate.setDate(base.getDate() - diff);
-            const weekKey = weekStartDate.toISOString().split('T')[0];
+            const weekKey = formatDateString(weekStartDate);
             
-            this.weeklyNotesEl = this.calendarEl.createDiv({ cls: 'dayble-weekly-notes' });
-            this.weeklyNotesEl.addClass('dayble-weekly-notes-container');
-            
+            this.weeklyNotesEl = this.calendarEl.createDiv({ cls: 'dayble-weekly-notes dayble-weekly-notes-container' });
+
+            const getMaxWeeklyNotesHeight = () => {
+                const calendarHeight = this.calendarEl.clientHeight || window.innerHeight;
+                return Math.max(100, calendarHeight - 140);
+            };
+            const setWeeklyNotesHeight = (rawHeight: number) => {
+                if (!this.weeklyNotesEl) return;
+                const clamped = Math.min(getMaxWeeklyNotesHeight(), Math.max(100, rawHeight));
+                this.weeklyNotesEl.setCssProps({ 'height': `${clamped}px` });
+            };
+            setWeeklyNotesHeight(this.plugin.settings.weeklyNotesHeight ?? 200);
+
             // Drag Handle
-            const dragHandle = this.weeklyNotesEl.createDiv({ cls: 'dayble-weekly-drag-handle' });
-            
+            const dragHandle = this.weeklyNotesEl.createDiv({
+                cls: 'dayble-weekly-drag-handle',
+                attr: {
+                    role: 'separator',
+                    'aria-orientation': 'horizontal',
+                    'aria-label': 'Resize weekly notes',
+                    title: 'Drag to resize weekly notes'
+                }
+            });
+
             this._boundWeeklyNotesMouseMove = (me: MouseEvent) => {
                 if (!this.isResizingWeeklyNotes || !this.weeklyNotesEl) return;
                 const dy = me.clientY - this.weeklyNotesResizeStartY;
-                const newH = Math.max(100, this.weeklyNotesResizeStartHeight - dy);
-                this.weeklyNotesEl.setCssProps({ 'height': `${newH}px !important` });
+                setWeeklyNotesHeight(this.weeklyNotesResizeStartHeight - dy);
             };
             this._boundWeeklyNotesMouseUp = () => {
-            if (!this.isResizingWeeklyNotes) return;
-            this.isResizingWeeklyNotes = false;
-            document.removeEventListener('mousemove', this._boundWeeklyNotesMouseMove as EventListener);
-            document.removeEventListener('mouseup', this._boundWeeklyNotesMouseUp as EventListener);
-            if (this.weeklyNotesEl) {
-                this.plugin.settings.weeklyNotesHeight = this.weeklyNotesEl.offsetHeight;
-                void this.plugin.saveSettings();
-            }
-        };
+                if (!this.isResizingWeeklyNotes) return;
+                this.isResizingWeeklyNotes = false;
+                this.weeklyNotesEl?.removeClass('is-resizing');
+                document.removeEventListener('mousemove', this._boundWeeklyNotesMouseMove as EventListener);
+                document.removeEventListener('mouseup', this._boundWeeklyNotesMouseUp as EventListener);
+                if (this.weeklyNotesEl) {
+                    this.plugin.settings.weeklyNotesHeight = this.weeklyNotesEl.offsetHeight;
+                    void this.plugin.saveSettings();
+                }
+            };
             dragHandle.onmousedown = (e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 if (!this.weeklyNotesEl) return;
                 this.isResizingWeeklyNotes = true;
+                this.weeklyNotesEl.addClass('is-resizing');
                 this.weeklyNotesResizeStartY = e.clientY;
                 this.weeklyNotesResizeStartHeight = this.weeklyNotesEl.offsetHeight;
                 document.addEventListener('mousemove', this._boundWeeklyNotesMouseMove as EventListener);
@@ -1691,12 +1752,14 @@ export default class DaybleCalendarView extends ItemView {
             };
 
             if (!this.plugin.settings.disableTouchSupport) {
+                let cleanupTouchResize: (() => void) | undefined;
                 dragHandle.addEventListener('touchstart', (e: TouchEvent) => {
                     const t = e.touches[0];
                     if (!t || !this.weeklyNotesEl) return;
                     e.preventDefault();
                     e.stopPropagation();
                     this.isResizingWeeklyNotes = true;
+                    this.weeklyNotesEl.addClass('is-resizing');
                     this.weeklyNotesResizeStartY = t.clientY;
                     this.weeklyNotesResizeStartHeight = this.weeklyNotesEl.offsetHeight;
                     const onTouchMove = (te: TouchEvent) => {
@@ -1704,20 +1767,29 @@ export default class DaybleCalendarView extends ItemView {
                         if (!tt || !this.isResizingWeeklyNotes || !this.weeklyNotesEl) return;
                         te.preventDefault();
                         const dy = tt.clientY - this.weeklyNotesResizeStartY;
-                        const newH = Math.max(100, this.weeklyNotesResizeStartHeight - dy);
-                        this.weeklyNotesEl.setCssProps({ 'height': `${newH}px !important` });
+                        setWeeklyNotesHeight(this.weeklyNotesResizeStartHeight - dy);
                     };
                     const onTouchEnd = () => {
                         this.isResizingWeeklyNotes = false;
+                        this.weeklyNotesEl?.removeClass('is-resizing');
                         document.removeEventListener('touchmove', onTouchMove);
                         document.removeEventListener('touchend', onTouchEnd);
+                        document.removeEventListener('touchcancel', onTouchEnd);
+                        cleanupTouchResize = undefined;
                         if (this.weeklyNotesEl) {
                             this.plugin.settings.weeklyNotesHeight = this.weeklyNotesEl.offsetHeight;
                             void this.plugin.saveSettings();
                         }
                     };
+                    cleanupTouchResize?.();
+                    cleanupTouchResize = () => {
+                        document.removeEventListener('touchmove', onTouchMove);
+                        document.removeEventListener('touchend', onTouchEnd);
+                        document.removeEventListener('touchcancel', onTouchEnd);
+                    };
                     document.addEventListener('touchmove', onTouchMove, { passive: false });
                     document.addEventListener('touchend', onTouchEnd);
+                    document.addEventListener('touchcancel', onTouchEnd);
                 }, { passive: false });
             }
 
@@ -1860,16 +1932,16 @@ export default class DaybleCalendarView extends ItemView {
                 if (imgPath) {
                     const imgWrapper = container.createDiv({ cls: 'dayble-past-date-image' });
                     const img = imgWrapper.createEl('img');
-                    const file = this.app.vault.getAbstractFileByPath(imgPath);
+                    const file = this.app.vault.getFileByPath(imgPath);
                     if (file) {
-                        img.src = this.app.vault.getResourcePath(file as any);
+                        img.src = this.app.vault.getResourcePath(file);
                     }
                     imgWrapper.oncontextmenu = (e) => {
                         e.preventDefault();
                         e.stopPropagation();
                         const menu = new Menu();
                         menu.addItem((item) => {
-                            item.setTitle('Change image').setIcon('image').onClick(async () => {
+                            item.setTitle('Change image').setIcon('image').onClick(() => {
                                 const modal = new ImageSuggestModal(this.app, async (newFile) => {
                                     if (!this.plugin.settings.pastDateImages) {
                                         this.plugin.settings.pastDateImages = {};
@@ -1896,7 +1968,7 @@ export default class DaybleCalendarView extends ItemView {
                     const addBtn = container.createDiv({ cls: 'dayble-past-date-add-btn' });
                     setIcon(addBtn, 'image');
                     addBtn.setAttr('title', 'Add an image for this day');
-                    addBtn.onclick = async (e) => {
+                    addBtn.onclick = (e) => {
                         e.stopPropagation();
                         const modal = new ImageSuggestModal(this.app, async (file) => {
                             if (!this.plugin.settings.pastDateImages) {
@@ -2033,6 +2105,11 @@ export default class DaybleCalendarView extends ItemView {
             };
             
             cell.onclick = async (ev) => {
+                        if (Date.now() < this._suppressClicksUntil) {
+                            ev.preventDefault();
+                            ev.stopPropagation();
+                            return;
+                        }
                         const target = ev.target as HTMLElement;
                         // Don't open event modal for past dates with show-image behavior
                         const isPastShowImage = shouldApplyPastBehavior && pastBehavior === 'show-image';
@@ -2059,20 +2136,8 @@ export default class DaybleCalendarView extends ItemView {
             cell.onmouseover = () => {
                 if (this.isSelecting && !this.isDragging) this.updateSelection(fullDate);
             };
-            if (!this.plugin.settings.disableTouchSupport) {
-                cell.ontouchstart = (ev) => {
-                    const target = ev.target as HTMLElement;
-                    // Don't start selection if touching an event
-                    if (target.closest('.dayble-event')) return;
-                    // Don't start selection if already dragging
-                    if (this.isDragging) return;
-                    // Don't start selection for past dates with show-image behavior
-                    if (shouldApplyPastBehavior && pastBehavior === 'show-image') return;
-                    this.startSelection(fullDate, cell);
-                };
-                cell.ontouchmove = () => {
-                    if (this.isSelecting && !this.isDragging) this.updateSelection(fullDate);
-                };
+            if (!this.plugin.settings.disableTouchSupport && !(shouldApplyPastBehavior && pastBehavior === 'show-image')) {
+                this.addTouchRangeSelection(cell, fullDate);
             }
             cell.ondragover = (e) => { 
                 if (shouldApplyPastBehavior && pastBehavior === 'show-image') return;
@@ -2115,12 +2180,9 @@ export default class DaybleCalendarView extends ItemView {
                             const ev = this.events[idx];
                             const prevStart = ev.startDate || ev.date;
                             if (ev.startDate && ev.endDate && ev.startDate !== ev.endDate) {
-                                const span = Math.floor((new Date(ev.endDate).getTime() - new Date(ev.startDate).getTime()) / 86400000);
+                                const span = diffDaysBetween(ev.endDate, ev.startDate);
                                 ev.startDate = fullDate;
-                                const ns = new Date(fullDate);
-                                const ne = new Date(ns);
-                                ne.setDate(ns.getDate() + span);
-                                ev.endDate = `${ne.getFullYear()}-${String(ne.getMonth()+1).padStart(2,'0')}-${String(ne.getDate()).padStart(2,'0')}`;
+                                ev.endDate = addDaysToDateString(fullDate, span) ?? fullDate;
                                 ev.date = undefined;
                             } else {
                                 ev.date = fullDate;
@@ -2141,8 +2203,9 @@ export default class DaybleCalendarView extends ItemView {
         // Defer long event positioning until layout settles
         // Prepare overlay for long events; hide it until positions are computed
         if (!this._longOverlayEl || !this._longOverlayEl.isConnected) {
-            this._longOverlayEl = this.gridEl.createDiv({ cls: 'dayble-long-overlay' });
+            this._longOverlayEl = this.gridEl.createDiv({ cls: 'dayble-long-overlay dayble-long-overlay-box' });
         } else {
+            this._longOverlayEl.addClass('dayble-long-overlay-box');
             this.gridEl.appendChild(this._longOverlayEl);
         }
         requestAnimationFrame(() => {
@@ -2288,12 +2351,37 @@ export default class DaybleCalendarView extends ItemView {
         this.weekHeaderEl.empty();
         
         const agendaContainer = this.gridEl.createDiv({ cls: 'dayble-agenda-container' });
-        agendaContainer.setCssProps({
-            'grid-column': '1 / span 7',
-            'display': 'flex',
-            'flex-direction': 'column',
-            'gap': '15px',
-            'padding': '15px'
+
+        const activeFilter = this.plugin.settings.agendaFilter ?? 'all';
+        const filterBar = agendaContainer.createDiv({ cls: 'dayble-agenda-filter' });
+        const filterGroup = filterBar.createDiv({
+            cls: 'dayble-agenda-filter-group',
+            attr: { role: 'group', 'aria-label': 'Agenda event filter' }
+        });
+        const filterOptions: Array<{ value: 'all' | 'today' | 'upcoming'; label: string; title: string }> = [
+            { value: 'all', label: 'Show all', title: 'Show all month events' },
+            { value: 'today', label: 'Today only', title: "Show only today's events" },
+            { value: 'upcoming', label: 'Upcoming', title: 'Show upcoming events from today onward' }
+        ];
+        filterOptions.forEach(option => {
+            const btn = filterGroup.createEl('button', {
+                cls: 'dayble-agenda-filter-btn',
+                text: option.label,
+                attr: {
+                    type: 'button',
+                    title: option.title,
+                    'aria-label': option.title,
+                    'aria-pressed': String(activeFilter === option.value)
+                }
+            });
+            if (activeFilter === option.value) btn.addClass('mod-cta');
+            btn.onclick = () => {
+                if ((this.plugin.settings.agendaFilter ?? 'all') === option.value) return;
+                this.plugin.settings.agendaFilter = option.value;
+                void this.plugin.saveSettings().then(async () => {
+                    await this.render();
+                });
+            };
         });
 
         const startOfMonth = moment(this.currentDate).startOf('month');
@@ -2333,18 +2421,18 @@ export default class DaybleCalendarView extends ItemView {
         });
 
         const sortedDates = Array.from(dayMap.keys()).sort();
+        const todayStr = moment().format('YYYY-MM-DD');
+        const visibleDates = sortedDates.filter(dateStr => {
+            if (activeFilter === 'today') return dateStr === todayStr;
+            if (activeFilter === 'upcoming') return dateStr >= todayStr;
+            return true;
+        });
 
-        if (sortedDates.length === 0) {
+        if (visibleDates.length === 0) {
             agendaContainer.createDiv({ text: 'No events scheduled.', cls: 'dayble-no-events' });
         } else {
-            sortedDates.forEach(dateStr => {
+            visibleDates.forEach(dateStr => {
                 const dateHeader = agendaContainer.createDiv({ cls: 'dayble-agenda-date-header' });
-                dateHeader.setCssProps({
-                    'font-weight': 'bold',
-                    'border-bottom': '1px solid var(--background-modifier-border)',
-                    'padding-bottom': '5px',
-                    'margin-top': '10px'
-                });
                 dateHeader.setText(moment(dateStr + 'T00:00:00').format(this.plugin.settings.agendaDateFormat || 'dddd, D MMMM'));
 
                 const dayEvents = dayMap.get(dateStr) || [];
@@ -2446,8 +2534,7 @@ export default class DaybleCalendarView extends ItemView {
             const manageBtn = empty.createEl('button', { cls: 'dayble-btn dayble-category-filter-quick-btn', text: 'Open settings' });
             manageBtn.onclick = () => {
                 this.closeCategoryFilter();
-                (this.app as unknown).setting.open();
-                (this.app as unknown).setting.openTabById(this.plugin.manifest.id);
+                this.openPluginSettingsTab();
             };
             noneBtn.disabled = true;
             allBtn.disabled = true;
@@ -2524,7 +2611,7 @@ export default class DaybleCalendarView extends ItemView {
 
     async saveCalendarAsImage() {
         const folderPath = this.plugin.settings.saveImageFolder || '';
-        const view = this.plugin.settings.calendarView || (this.plugin.settings.calendarWeekActive ? 'Week' : 'Month');
+        const view = this.getEffectiveCalendarView();
         const fileName = `Dayble-Calendar-${view}-${moment().format('YYYY-MM-DD-HHmmss')}.png`;
         const fullPath = normalizePath(folderPath ? `${folderPath}/${fileName}` : fileName);
 
@@ -2574,18 +2661,16 @@ export default class DaybleCalendarView extends ItemView {
                     maxHeight: 'none',
                     overflow: 'visible'
                 },
-                filter: (node: unknown) => {
-                    if (node && node.classList && typeof node.classList.contains === 'function') {
-                        if (
-                            node.classList.contains('dayble-header-buttons') || 
-                            node.classList.contains('dayble-holder-toggle') ||
-                            node.classList.contains('dayble-settings-toggle') ||
-                            node.classList.contains('dayble-search-toggle') ||
-                            node.classList.contains('dayble-copy-toggle') ||
-                            node.classList.contains('dayble-save-image-toggle')
-                        ) {
-                            return false;
-                        }
+                filter: (node: HTMLElement) => {
+                    const classes = node?.classList;
+                    if (classes?.contains('dayble-header-buttons') ||
+                        classes?.contains('dayble-holder-toggle') ||
+                        classes?.contains('dayble-settings-toggle') ||
+                        classes?.contains('dayble-search-toggle') ||
+                        classes?.contains('dayble-copy-toggle') ||
+                        classes?.contains('dayble-save-image-toggle')
+                    ) {
+                        return false;
                     }
                     return true;
                 }
@@ -2614,7 +2699,7 @@ export default class DaybleCalendarView extends ItemView {
     }
 
     async copyCalendarAsMarkdown() {
-        const view = this.plugin.settings.calendarView || (this.plugin.settings.calendarWeekActive ? 'Week' : 'Month');
+        const view = this.getEffectiveCalendarView();
         let text = '';
         if (view === 'Week') {
             text = this.buildWeekMarkdown();
@@ -2704,7 +2789,7 @@ export default class DaybleCalendarView extends ItemView {
         const monthSep = '| --- | --- | --- | --- | --- | --- | --- |';
         const headerRow = '| ' + orderedDays.join(' | ') + ' |';
 
-        const startDate = new Date(dates[0] + 'T00:00:00');
+        const startDate = parseDateString(dates[0]) ?? new Date();
         let offset = (startDate.getDay() - weekStart + 7) % 7;
         const weeks: string[][] = [];
         let currentRow: string[] = [];
@@ -2997,6 +3082,96 @@ export default class DaybleCalendarView extends ItemView {
         return ta - tb;
     }
 
+    private addTouchRangeSelection(cell: HTMLElement, date: string): void {
+        const doc = cell.ownerDocument;
+        const win = doc.defaultView ?? window;
+        let timer: number | null = null;
+        let selecting = false;
+        let moved = false;
+        let startX = 0;
+        let startY = 0;
+
+        const clearTimer = () => {
+            if (timer !== null) {
+                win.clearTimeout(timer);
+                timer = null;
+            }
+            cell.removeClass('dayble-long-press-pending');
+        };
+        const stopListening = () => {
+            doc.removeEventListener('touchmove', onMove);
+            doc.removeEventListener('touchend', onEnd);
+            doc.removeEventListener('touchcancel', onCancel);
+        };
+        const cleanup = () => {
+            clearTimer();
+            stopListening();
+        };
+        const onMove = (ev: TouchEvent) => {
+            const t = ev.touches[0];
+            if (!t) return;
+            const dx = t.clientX - startX;
+            const dy = t.clientY - startY;
+            if (!selecting) {
+                if (Math.hypot(dx, dy) > 10) {
+                    moved = true;
+                    clearTimer();
+                }
+                return;
+            }
+            ev.preventDefault();
+            const el = doc.elementFromPoint(t.clientX, t.clientY) as HTMLElement | null;
+            const targetCell = el?.closest<HTMLElement>('.dayble-day');
+            const targetDate = targetCell?.getAttr('data-date') || targetCell?.dataset.date;
+            if (targetDate) this.updateSelection(targetDate);
+        };
+        const onEnd = (ev: TouchEvent) => {
+            if (selecting) {
+                ev.preventDefault();
+                selecting = false;
+                this._suppressClicksUntil = Date.now() + 500;
+                void this.endSelection();
+            }
+            cleanup();
+        };
+        const onCancel = () => {
+            if (selecting) {
+                this.isSelecting = false;
+                this.clearSelection();
+                doc.removeEventListener('touchend', this._endSelOnceTouchEnd);
+                doc.removeEventListener('mouseup', this._endSelOnce);
+            }
+            cleanup();
+        };
+
+        cell.addEventListener('touchstart', (ev: TouchEvent) => {
+            if (ev.touches.length !== 1) return;
+            const t = ev.touches[0];
+            if (!t) return;
+            const target = ev.target as HTMLElement;
+            if (target.closest('.dayble-event')) return;
+            if (this.isDragging || this.isSelecting) return;
+            cleanup();
+            startX = t.clientX;
+            startY = t.clientY;
+            moved = false;
+            selecting = false;
+            cell.addClass('dayble-long-press-pending');
+            timer = win.setTimeout(() => {
+                timer = null;
+                cell.removeClass('dayble-long-press-pending');
+                if (moved || this.isDragging) return;
+                selecting = true;
+                this._suppressClicksUntil = Date.now() + 500;
+                this.startSelection(date, cell);
+                if (navigator.vibrate) navigator.vibrate(30);
+            }, 400);
+            doc.addEventListener('touchmove', onMove, { passive: false });
+            doc.addEventListener('touchend', onEnd, { passive: false });
+            doc.addEventListener('touchcancel', onCancel);
+        }, { passive: true });
+    }
+
     startSelection(date: string, el: HTMLElement) {
         this.isSelecting = true;
         this.selectionStartDate = date;
@@ -3028,17 +3203,18 @@ export default class DaybleCalendarView extends ItemView {
         this.clearSelection();
     }
     highlightSelectionRange() {
-        const s = new Date(this.selectionStartDate + 'T00:00:00');
-        const e = new Date(this.selectionEndDate + 'T00:00:00');
+        const s = parseDateString(this.selectionStartDate || '');
+        const e = parseDateString(this.selectionEndDate || '');
+        if (!s || !e) return;
         const [min, max] = s <= e ? [s, e] : [e, s];
         const cells = Array.from(this.gridEl.children) as HTMLElement[];
         cells.forEach(c => {
             c.removeClass('dayble-selected');
             const d = c.getAttr('data-date');
             if (!d) return;
-            const dt = new Date(d + 'T00:00:00');
+            const dt = parseDateString(d);
             // Include both start and end dates (use >= and <= for inclusive range)
-            if (dt >= min && dt <= max) {
+            if (dt && dt >= min && dt <= max) {
                 c.addClass('dayble-selected');
             }
         });
@@ -3052,14 +3228,14 @@ export default class DaybleCalendarView extends ItemView {
     scrollEventIntoView(eventId: string) {
         const el = this.containerEl.querySelector(`.dayble-event[data-id="${eventId}"]`);
         if (!el) return;
-        const view = this.plugin.settings.calendarView || (this.plugin.settings.calendarWeekActive ? 'Week' : 'Month');
+        const view = this.getEffectiveCalendarView();
         let scrollEl: HTMLElement | null = null;
         if (view === 'Day' || view === '3day') {
             scrollEl = this.dayModeTodayModal?.scroller || null;
         } else if (view === 'Agenda') {
-            scrollEl = this.gridEl.querySelector('.dayble-agenda-container');
+            scrollEl = this.gridEl.querySelector<HTMLElement>('.dayble-agenda-container');
         } else {
-            const cont = el.closest('.dayble-event-container');
+            const cont = el.closest<HTMLElement>('.dayble-event-container');
             if (cont && cont.scrollHeight > cont.clientHeight) scrollEl = cont;
         }
         if (scrollEl) {
@@ -3114,7 +3290,8 @@ export default class DaybleCalendarView extends ItemView {
 
     renderLongEvents() {
         if (!this._longOverlayEl || !this._longOverlayEl.isConnected) {
-            this._longOverlayEl = this.gridEl.createDiv({ cls: 'dayble-long-overlay' });
+            this._longOverlayEl = this.gridEl.createDiv({ cls: 'dayble-long-overlay dayble-long-overlay-box' });
+        } else {
             this._longOverlayEl.addClass('dayble-long-overlay-box');
         }
         const cells = Array.from(this.gridEl.children).filter(el => (el as HTMLElement).hasClass?.('dayble-day')) as HTMLElement[];
@@ -3158,8 +3335,9 @@ export default class DaybleCalendarView extends ItemView {
             ? this.getExpandedEvents(moment(cellDates[0]), moment(cellDates[cellDates.length - 1]))
             : this.events;
         let longEvents = longSource.filter(ev => ev.startDate && ev.endDate && ev.startDate !== ev.endDate);
-        const isMonth = this.plugin.settings.calendarView === 'Month' || (!this.plugin.settings.calendarView && !this.plugin.settings.calendarWeekActive);
-        const isWeek = this.plugin.settings.calendarView === 'Week' || (!this.plugin.settings.calendarView && this.plugin.settings.calendarWeekActive);
+        const effectiveView = this.getEffectiveCalendarView();
+        const isMonth = effectiveView === 'Month';
+        const isWeek = effectiveView === 'Week';
         
         if ((isMonth && this.plugin.settings.onlyShowPinnedEventsMonth) || (isWeek && this.plugin.settings.onlyShowPinnedEventsWeek)) {
             longEvents = longEvents.filter(ev => ev.pinned);
@@ -3177,26 +3355,25 @@ export default class DaybleCalendarView extends ItemView {
             const category = this.plugin.settings.eventCategories?.find(c => c.id === ev.categoryId);
             const state = ev.stateId ? (this.plugin.settings.eventStates || []).find(s => s.id === ev.stateId) : null;
             const iconToUse = (state && state.icon) || ev.icon || (category?.icon || '');
-            const hasIcon = !!iconToUse;
-            const iconPlacement = this.plugin.settings.iconPlacement || 'left';
-            const isTopIcon = iconPlacement.startsWith('top');
-            const isBottomIcon = iconPlacement.startsWith('bottom');
+            const iconPlacement = this.getEffectiveIconPlacement(isWeek);
+            const iconsHidden = iconPlacement === 'none' || iconPlacement === 'hidden';
+            const hasIcon = !!iconToUse && !iconsHidden;
+            const isTopIcon = !iconsHidden && iconPlacement.startsWith('top');
+            const isBottomIcon = !iconsHidden && iconPlacement.startsWith('bottom');
             // Clamp to visible grid range
             const gridStartStr = cells[0]?.getAttr('data-date');
             const gridEndStr = cells[cells.length - 1]?.getAttr('data-date');
             if (!gridStartStr || !gridEndStr) return;
-            const evStartFull = new Date(ev.startDate);
-            const evEndFull = new Date(ev.endDate);
-            const gridStart = new Date(gridStartStr);
-            const gridEnd = new Date(gridEndStr);
+            const evStartFull = parseDateString(ev.startDate || '');
+            const evEndFull = parseDateString(ev.endDate || '');
+            const gridStart = parseDateString(gridStartStr);
+            const gridEnd = parseDateString(gridEndStr);
+            if (!evStartFull || !evEndFull || !gridStart || !gridEnd) return;
             const clampedStart = evStartFull < gridStart ? gridStart : evStartFull;
             const clampedEnd = evEndFull > gridEnd ? gridEnd : evEndFull;
             if (clampedStart > clampedEnd) return;
             for (let d = new Date(clampedStart); d <= clampedEnd; d.setDate(d.getDate() + 1)) {
-                const y = d.getFullYear();
-                const m = String(d.getMonth() + 1).padStart(2, '0');
-                const dd = String(d.getDate()).padStart(2, '0');
-                const dateStr = `${y}-${m}-${dd}`;
+                const dateStr = formatDateString(d);
                 if (!cellDateSet.has(dateStr)) continue;
                 // icon + description
                 if (hasIcon && hasDescription) {
@@ -3237,7 +3414,8 @@ export default class DaybleCalendarView extends ItemView {
             const category = this.plugin.settings.eventCategories?.find(c => c.id === ev.categoryId);
             const state = ev.stateId ? (this.plugin.settings.eventStates || []).find(s => s.id === ev.stateId) : null;
             const iconToUse = (state && state.icon) || ev.icon || (category?.icon || '');
-            const hasIcon = !!iconToUse && this.plugin.settings.iconPlacement !== 'none';
+            const effectiveIconPlacement = this.getEffectiveIconPlacement(isWeek);
+            const hasIcon = !!iconToUse && effectiveIconPlacement !== 'none' && effectiveIconPlacement !== 'hidden';
             if (hasIcon && hasDescription) return 'LB';
             if (hasIcon && !hasDescription) return 'LI';
             if (!hasIcon && hasDescription) return 'LD';
@@ -3251,9 +3429,10 @@ export default class DaybleCalendarView extends ItemView {
             const evsOnDate = longEvents
                 .filter(ev => {
                     if (!ev.startDate || !ev.endDate) return false;
-                    const d = new Date(dateStr);
-                    const s = new Date(ev.startDate);
-                    const e = new Date(ev.endDate);
+                    const d = parseDateString(dateStr);
+                    const s = parseDateString(ev.startDate);
+                    const e = parseDateString(ev.endDate);
+                    if (!d || !s || !e) return false;
                     return d >= s && d <= e;
                 })
                 .sort((a, b) => (eventLanes.get(a.id) ?? 0) - (eventLanes.get(b.id) ?? 0));
@@ -3344,10 +3523,11 @@ export default class DaybleCalendarView extends ItemView {
             const gridEndStr = [...cells].reverse().find(c => c.getAttr('data-date'))?.getAttr('data-date') ?? null;
             if (!gridStartStr || !gridEndStr) return;
 
-            const evStartFull = new Date(ev.startDate);
-            const evEndFull = new Date(ev.endDate);
-            const gridStart = new Date(gridStartStr);
-            const gridEnd = new Date(gridEndStr);
+            const evStartFull = parseDateString(ev.startDate || '');
+            const evEndFull = parseDateString(ev.endDate || '');
+            const gridStart = parseDateString(gridStartStr);
+            const gridEnd = parseDateString(gridEndStr);
+            if (!evStartFull || !evEndFull || !gridStart || !gridEnd) return;
 
             // Clamp event range to the visible grid range (supports events starting in previous/next week)
             const clampedStart = evStartFull < gridStart ? gridStart : evStartFull;
@@ -3356,7 +3536,7 @@ export default class DaybleCalendarView extends ItemView {
             // If no overlap with current grid, skip
             if (clampedStart > clampedEnd) return;
 
-            const clampedStartStr = `${clampedStart.getFullYear()}-${String(clampedStart.getMonth() + 1).padStart(2, '0')}-${String(clampedStart.getDate()).padStart(2, '0')}`;
+            const clampedStartStr = formatDateString(clampedStart);
 
             const startIdx = cells.findIndex(c => c.getAttr('data-date') === clampedStartStr);
             if (startIdx === -1) return;
@@ -3364,13 +3544,13 @@ export default class DaybleCalendarView extends ItemView {
             const end = clampedEnd;
             
             const stackIndex = eventLanes.get(ev.id) ?? 0;
-            const span = Math.floor((end.getTime() - start.getTime())/86400000) + 1;
+            const span = diffDaysBetween(formatDateString(end), formatDateString(start)) + 1;
             const cellsPerRow = 7;
             const startRow = Math.floor(startIdx / cellsPerRow);
             const endIdx = startIdx + span - 1;
             const endRow = Math.floor(endIdx / cellsPerRow);
             const category = this.plugin.settings.eventCategories?.find(c => c.id === ev.categoryId);
-            const styleSig = `${ev.categoryId || ''}|${ev.color || ''}|${ev.textColor || ''}|${ev.colorName || ''}|${category?.bgColor || ''}|${category?.textColor || ''}|${this.plugin.settings.eventBgOpacity}|${this.plugin.settings.iconPlacement}|${this.plugin.settings.onlyAnimateToday}|${this.plugin.settings.eventBorderWidth}|${this.plugin.settings.eventBorderRadius}|${this.plugin.settings.eventBorderOpacity}|${ev.pinned ? '1' : '0'}|${ev.completed ? '1' : '0'}|${ev.stateId || ''}|${this.plugin.settings.completeBehavior ?? 'none'}|${this.plugin.showCompletedEvents ? '1' : '0'}`;
+            const styleSig = `${ev.categoryId || ''}|${ev.color || ''}|${ev.textColor || ''}|${ev.colorName || ''}|${category?.bgColor || ''}|${category?.textColor || ''}|${this.plugin.settings.eventBgOpacity}|${this.getEffectiveIconPlacement(isWeek)}|${this.plugin.settings.onlyAnimateToday}|${this.plugin.settings.eventBorderWidth}|${this.plugin.settings.eventBorderRadius}|${this.plugin.settings.eventBorderOpacity}|${this.plugin.settings.eventIconGap}|${this.plugin.settings.eventIconSize}|${this.plugin.settings.eventShape}|${this.plugin.settings.eventTitleAlign}|${this.plugin.settings.eventDescAlign}|${isWeek ? `${this.plugin.settings.weekTitleAlign}|${this.plugin.settings.weekDescAlign}|${this.plugin.settings.weekIconGap}|${this.plugin.settings.weekIconSize}|${this.plugin.settings.weekBorderRadius}|${this.plugin.settings.weekShape}` : ''}|${ev.pinned ? '1' : '0'}|${ev.completed ? '1' : '0'}|${ev.stateId || ''}|${this.plugin.settings.completeBehavior ?? 'none'}|${this.plugin.showCompletedEvents ? '1' : '0'}`;
             const contentSig = `${ev.title || ''}|${ev.description || ''}|${ev.icon || ''}|${ev.time || ''}`;
             
             if (startRow === endRow) {
@@ -3383,7 +3563,7 @@ export default class DaybleCalendarView extends ItemView {
                 let item = this._longEls.get(key);
                 if (!item || item.dataset.styleSig !== styleSig || item.dataset.contentSig !== contentSig) {
                     if (item && item.parentElement) item.remove();
-                    item = this.createEventItem(ev, true, false, true); // isLong=true hides description, isAllDay=true for formatting
+                    item = this.createEventItem(ev, true, false, true, false, false, isWeek); // isLong=true hides description, isAllDay=true for formatting
                     item.addClass('dayble-long-event', 'dayble-long-event-single', 'dayble-absolute-box');
                     item.dataset.longKey = key;
                     item.dataset.styleSig = styleSig;
@@ -3413,7 +3593,7 @@ export default class DaybleCalendarView extends ItemView {
                     let item = this._longEls.get(key);
                     if (!item || item.dataset.styleSig !== styleSig || item.dataset.contentSig !== contentSig) {
                         if (item && item.parentElement) item.remove();
-                        item = this.createEventItem(ev, true, false, true);
+                        item = this.createEventItem(ev, true, false, true, false, false, isWeek);
                         item.addClass('dayble-long-event', 'dayble-absolute-box');
                         if (row === startRow) item.addClass('dayble-long-event-start');
                         if (row === endRow) item.addClass('dayble-long-event-end');
@@ -3549,9 +3729,9 @@ export default class DaybleCalendarView extends ItemView {
     }
 
     // JS owns icon placement so the layout never depends on title/description alignment rules :: applyIconPlacement
-    private applyIconPlacement(item: HTMLElement, inner: HTMLElement, iconEl: HTMLElement, place: string, isDayMode: boolean): void {
+    private applyIconPlacement(item: HTMLElement, inner: HTMLElement, iconEl: HTMLElement, place: string, isDayMode: boolean, iconGap: number = this.plugin.settings.eventIconGap ?? 6): void {
         const pin = (el: HTMLElement, prop: string, value: string) => el.style.setProperty(prop, value, 'important');
-        const gapPx = `${this.plugin.settings.eventIconGap ?? 6}px`;
+        const gapPx = `${iconGap}px`;
 
         if (place.startsWith('left') || place.startsWith('right')) {
             // DOM order picks the side; the text block shrinks so aligned titles stay inside the card
@@ -3571,6 +3751,7 @@ export default class DaybleCalendarView extends ItemView {
 
         const isTop = place.startsWith('top');
         const justify = place.endsWith('-left') ? 'flex-start' : place.endsWith('-right') ? 'flex-end' : 'center';
+        pin(inner, 'flex-direction', 'column');
         pin(iconEl, 'justify-content', justify);
         pin(iconEl, 'flex-shrink', '0');
         // bottom icons must sort after the description, which uses order 4 in center mode
@@ -3584,11 +3765,13 @@ export default class DaybleCalendarView extends ItemView {
         }
     }
 
-    createEventItem(ev: DaybleEvent, isLong = false, isDayMode = false, isAllDay = false, isAgenda = false): HTMLElement {
+    createEventItem(ev: DaybleEvent, isLong = false, isDayMode = false, isAllDay = false, isAgenda = false, isDayView = false, isWeekView = false): HTMLElement {
         const item = document.createElement('div');
         item.className = 'dayble-event';
         if (isLong) item.addClass('dayble-long-event');
         if (isDayMode) item.addClass('dayble-focus-event-abs');
+        if (isDayView) item.addClass('dayble-day-styling');
+        if (isWeekView) item.addClass('dayble-week-styling');
         item.setAttribute('draggable', 'true');
         item.dataset.id = ev.id;
         item.dataset.categoryId = ev.categoryId || '';
@@ -3604,17 +3787,37 @@ export default class DaybleCalendarView extends ItemView {
         
         const isAllDaySection = isAllDay;
 
+        const scopedIconPlacement = isAgenda ? globalSettings.agendaIconPlacement : isDayView ? globalSettings.dayIconPlacement : isWeekView ? globalSettings.weekIconPlacement : undefined;
+        const scopedTitleAlign = isAgenda ? globalSettings.agendaTitleAlign : isDayView ? globalSettings.dayTitleAlign : isWeekView ? globalSettings.weekTitleAlign : undefined;
+        const scopedDescAlign = isAgenda ? globalSettings.agendaDescAlign : isDayView ? globalSettings.dayDescAlign : isWeekView ? globalSettings.weekDescAlign : undefined;
+        const scopedIconGap = isAgenda ? globalSettings.agendaIconGap : isDayView ? globalSettings.dayIconGap : isWeekView ? globalSettings.weekIconGap : undefined;
+        const scopedIconSize = isAgenda ? globalSettings.agendaIconSize : isDayView ? globalSettings.dayIconSize : isWeekView ? globalSettings.weekIconSize : undefined;
+        const scopedBorderRadius = isAgenda ? globalSettings.agendaBorderRadius : isDayView ? globalSettings.dayBorderRadius : isWeekView ? globalSettings.weekBorderRadius : undefined;
+        const scopedShape = isAgenda ? globalSettings.agendaShape : isDayView ? globalSettings.dayShape : isWeekView ? globalSettings.weekShape : undefined;
+
+        const resolvedIconPlacement = scopedIconPlacement && scopedIconPlacement !== 'inherit'
+            ? scopedIconPlacement
+            : (globalSettings.iconPlacement ?? 'left');
+        const resolvedIconGap = typeof scopedIconGap === 'number'
+            ? scopedIconGap
+            : (globalSettings.eventIconGap ?? 6);
+        const resolvedIconSize = typeof scopedIconSize === 'number'
+            ? scopedIconSize
+            : (globalSettings.eventIconSize ?? 16);
+        const resolvedBorderRadius = typeof scopedBorderRadius === 'number'
+            ? scopedBorderRadius
+            : (globalSettings.eventBorderRadius ?? 6);
+        const resolvedShape = scopedShape ?? globalSettings.eventShape ?? 'round';
+
         let titleAlign = eventSettings.titleAlign || globalSettings.eventTitleAlign || 'left';
         let descAlign = eventSettings.descAlign || globalSettings.eventDescAlign || 'left';
 
-        // Agenda override: Force center ALWAYS
-        if (isAgenda) {
-            titleAlign = 'center';
-            descAlign = 'center';
-        }
+        // View-specific overrides; 'inherit' falls back to per-event/global settings.
+        if (scopedTitleAlign && scopedTitleAlign !== 'inherit') titleAlign = scopedTitleAlign;
+        if (scopedDescAlign && scopedDescAlign !== 'inherit') descAlign = scopedDescAlign;
 
-        // FORCE LEFT for all-day sections (except in agenda mode)
-        if (isAllDaySection && !isAgenda) {
+        // FORCE LEFT for all-day sections (except in agenda, day, and week views)
+        if (isAllDaySection && !isAgenda && !isDayView && !isWeekView) {
             titleAlign = 'left';
             descAlign = 'left';
         }
@@ -3725,10 +3928,17 @@ export default class DaybleCalendarView extends ItemView {
         // Apply border width settings
         item.setCssProps({
             '--event-border-width': `${this.plugin.settings.eventBorderWidth ?? 2}px`,
-            '--event-border-radius': `${this.plugin.settings.eventBorderRadius ?? 6}px`,
+            '--event-border-radius': `${resolvedBorderRadius}px`,
             '--event-vertical-padding': `${this.plugin.settings.eventVerticalPadding ?? 8}px`,
             '--event-horizontal-padding': `${this.plugin.settings.eventHorizontalPadding ?? 12}px`
         });
+        if (isAgenda || isDayView || isWeekView) {
+            item.setCssProps({
+                '--dayble-event-corner-shape': resolvedShape,
+                '--dayble-event-icon-gap': `${resolvedIconGap}px`,
+                '--dayble-event-icon-size': `${resolvedIconSize}px`
+            });
+        }
         
         // Apply effect and animation from state or category
         const state = ev.stateId ? (this.plugin.settings.eventStates || []).find(s => s.id === ev.stateId) : null;
@@ -3806,8 +4016,11 @@ export default class DaybleCalendarView extends ItemView {
             }
         }
 
+        const hiddenIconPlacement = resolvedIconPlacement === 'none' || resolvedIconPlacement === 'hidden';
+        const forceAllDayLeft = isAllDaySection && !isAgenda && !isDayView && !isWeekView;
+
         const hasDescription = ev.description && ev.description.trim().length > 0;
-        const hasIcon = this.plugin.settings.iconPlacement !== 'none' && iconToUse;
+        const hasIcon = !hiddenIconPlacement && iconToUse;
 
         if (isLong && hasDescription && hasIcon) {
             item.addClass('dayble-long-event-complex');
@@ -3816,9 +4029,8 @@ export default class DaybleCalendarView extends ItemView {
         // Hoisted so the center-left balancing below can see which side the icon is on
         let iconPlace: string | null = null;
 
-        if ((isAllDaySection || this.plugin.settings.iconPlacement !== 'none') && iconToUse) {
-            let place = isAllDaySection ? 'left' : (this.plugin.settings.iconPlacement ?? 'left');
-            if (!isAllDaySection && isDayMode) place = 'top'; // Force top in day mode
+        if (iconToUse && !hiddenIconPlacement) {
+            const place = forceAllDayLeft ? 'left' : resolvedIconPlacement;
             iconPlace = place;
             
 
@@ -3849,7 +4061,7 @@ export default class DaybleCalendarView extends ItemView {
                 inner.appendChild(iconEl);
             }
 
-            this.applyIconPlacement(item, inner, iconEl, place, isDayMode);
+            this.applyIconPlacement(item, inner, iconEl, place, isDayMode, resolvedIconGap);
         }
 
         // Center-left: a line that fits shrinks to its content, so the auto margins
@@ -3862,13 +4074,20 @@ export default class DaybleCalendarView extends ItemView {
         // half an icon off the card's centre. `--dayble-cl-reserve` mirrors the icon's
         // footprint onto the opposite side, making that region symmetric again; the
         // lines then reach back across the reserve so long text keeps every pixel it
-        // has today. It starts at 0px and is filled in below once the icon can be
-        // measured — the microtask runs before the first paint, so nothing flickers.
+        // has today. The footprint is derived from the known icon size and gap up
+        // front so the first paint is already in the final position.
         const reserveVar = 'var(--dayble-cl-reserve, 0px)';
         const sideIcon = iconPlace !== null && (iconPlace.startsWith('left') || iconPlace.startsWith('right'));
 
         if (sideIcon && (titleAlign === 'center-left' || descAlign === 'center-left')) {
-            const leftIcon = iconPlace!.startsWith('left');
+            const leftIcon = (iconPlace ?? '').startsWith('left');
+            let iconWidth = resolvedIconSize;
+            if (item.hasClass('dayble-event-compact')) iconWidth *= 0.875;
+            if (isDayMode) {
+                if (item.hasClass('min5') || item.hasClass('min10')) iconWidth *= 0.75;
+                else if (item.hasClass('min15')) iconWidth *= 0.875;
+            }
+            item.style.setProperty('--dayble-cl-reserve', `${Math.ceil(iconWidth + resolvedIconGap)}px`, 'important');
             // border-box so the reserve is carved out of inner's 100% width instead of
             // being added on top of it and pushing the row past the card's edge
             inner.style.setProperty('box-sizing', 'border-box', 'important');
@@ -3890,20 +4109,6 @@ export default class DaybleCalendarView extends ItemView {
                 descCenterLeft.style.setProperty('max-width', `calc(100% + ${reserveVar})`, 'important');
                 descCenterLeft.style.setProperty('margin-inline', 'auto', 'important');
             }
-        }
-
-        if (sideIcon && (titleAlign === 'center-left' || descAlign === 'center-left')) {
-            const fillReserve = () => {
-                const iconEl = item.querySelector<HTMLElement>(':scope > .dayble-event-icon');
-                const iconWidth = iconEl?.getBoundingClientRect().width ?? 0;
-                if (!iconWidth) return false;
-                const gap = parseFloat(window.getComputedStyle(item).gap) || 0;
-                item.style.setProperty('--dayble-cl-reserve', `${Math.ceil(iconWidth + gap)}px`, 'important');
-                return true;
-            };
-            queueMicrotask(() => {
-                if (!fillReserve()) requestAnimationFrame(fillReserve);
-            });
         }
 
         // Completed behavior
@@ -3930,8 +4135,8 @@ export default class DaybleCalendarView extends ItemView {
                     });
                     item.classList.add('dayble-event-colored');
                     // Update desc text color if present
-                    const desc = item.querySelector('.dayble-event-desc');
-                    if (desc) (desc).setCssProps({ 'color': textColor });
+                    const desc = item.querySelector<HTMLElement>('.dayble-event-desc');
+                    if (desc) desc.setCssProps({ 'color': textColor });
                 }
             }
         }
@@ -3996,11 +4201,38 @@ export default class DaybleCalendarView extends ItemView {
             let touchDragTimer: ReturnType<typeof setTimeout> | null = null;
             let touchDragging = false;
             let touchGhost: HTMLElement | null = null;
+            let touchStartX = 0;
+            let touchStartY = 0;
+            let touchOffsetX = 0;
+            let touchOffsetY = 0;
+            const clearTouchDragTimer = () => {
+                if (touchDragTimer !== null) {
+                    clearTimeout(touchDragTimer);
+                    touchDragTimer = null;
+                }
+            };
+            const cleanupTouchDrag = () => {
+                clearTouchDragTimer();
+                touchDragging = false;
+                if (touchGhost) { touchGhost.remove(); touchGhost = null; }
+                item.removeClass('dayble-dragging');
+                this.isDragging = false;
+                this.gridEl.querySelectorAll('.dayble-drag-over').forEach(el => el.removeClass('dayble-drag-over'));
+                this.clearDropPlaceholders();
+            };
+
             item.addEventListener('touchstart', (e: TouchEvent) => {
                 const t = e.touches[0];
                 if (!t) return;
+                clearTouchDragTimer();
                 touchDragging = false;
+                touchStartX = t.clientX;
+                touchStartY = t.clientY;
+                const rect = item.getBoundingClientRect();
+                touchOffsetX = t.clientX - rect.left;
+                touchOffsetY = t.clientY - rect.top;
                 touchDragTimer = setTimeout(() => {
+                    touchDragTimer = null;
                     touchDragging = true;
                     this.isSelecting = false;
                     this.isDragging = true;
@@ -4011,30 +4243,33 @@ export default class DaybleCalendarView extends ItemView {
                     } catch { /* ignore */ }
                     if (navigator.vibrate) navigator.vibrate(50);
                     item.addClass('dayble-dragging');
-                    // Create ghost
-                    const rect = item.getBoundingClientRect();
-                    touchGhost = document.body.createDiv({ cls: 'dayble-drag-ghost' });
+                    const doc = item.ownerDocument;
+                    const currentRect = item.getBoundingClientRect();
+                    touchGhost = doc.body.createDiv({ cls: 'dayble-drag-ghost' });
                     const clone = item.cloneNode(true) as HTMLElement;
-                    clone.setCssProps({ 'width': `${rect.width}px`, 'height': `${rect.height}px` });
+                    clone.setCssProps({ 'width': `${currentRect.width}px`, 'height': `${currentRect.height}px` });
                     touchGhost.appendChild(clone);
                     touchGhost.setCssProps({
                         'position': 'fixed', 'z-index': '9999', 'pointer-events': 'none',
-                        'opacity': '0.8', 'left': `${rect.left}px`, 'top': `${rect.top}px`,
-                        'width': `${rect.width}px`, 'height': `${rect.height}px`
+                        'opacity': '0.8', 'left': `${currentRect.left}px`, 'top': `${currentRect.top}px`,
+                        'width': `${currentRect.width}px`, 'height': `${currentRect.height}px`
                     });
                 }, 400);
             }, { passive: true });
 
             item.addEventListener('touchmove', (e: TouchEvent) => {
-                if (touchDragTimer) { clearTimeout(touchDragTimer); touchDragTimer = null; }
-                if (!touchDragging || !touchGhost) return;
-                e.preventDefault();
                 const t = e.touches[0];
                 if (!t) return;
-                touchGhost.setCssProps({ 'left': `${t.clientX - 20}px`, 'top': `${t.clientY - 20}px` });
-                // Highlight drop target
+                if (!touchDragging || !touchGhost) {
+                    if (touchDragTimer !== null && Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 10) {
+                        clearTouchDragTimer();
+                    }
+                    return;
+                }
+                e.preventDefault();
+                touchGhost.setCssProps({ 'left': `${t.clientX - touchOffsetX}px`, 'top': `${t.clientY - touchOffsetY}px` });
                 touchGhost.setCssProps({ 'pointer-events': 'none' });
-                const target = document.elementFromPoint(t.clientX, t.clientY);
+                const target = item.ownerDocument.elementFromPoint(t.clientX, t.clientY);
                 this.gridEl.querySelectorAll('.dayble-drag-over').forEach(el => el.removeClass('dayble-drag-over'));
                 const cell = target?.closest('[data-date]');
                 if (cell) {
@@ -4046,7 +4281,7 @@ export default class DaybleCalendarView extends ItemView {
             }, { passive: false });
 
             item.addEventListener('touchend', (e: TouchEvent) => {
-                if (touchDragTimer) { clearTimeout(touchDragTimer); touchDragTimer = null; }
+                clearTouchDragTimer();
                 if (!touchDragging) return;
                 e.preventDefault();
                 touchDragging = false;
@@ -4054,10 +4289,10 @@ export default class DaybleCalendarView extends ItemView {
                 if (touchGhost) { touchGhost.remove(); touchGhost = null; }
                 this.gridEl.querySelectorAll('.dayble-drag-over').forEach(el => el.removeClass('dayble-drag-over'));
                 this.isDragging = false;
-
+                this._suppressClicksUntil = Date.now() + 400;
                 const t = e.changedTouches[0];
                 if (!t) return;
-                const target = document.elementFromPoint(t.clientX, t.clientY);
+                const target = item.ownerDocument.elementFromPoint(t.clientX, t.clientY);
                 const cell = target?.closest('[data-date]');
                 if (!cell) return;
                 const newDate = (cell as HTMLElement).dataset.date;
@@ -4071,14 +4306,9 @@ export default class DaybleCalendarView extends ItemView {
                         const original = this.events[idx];
                         const updated = JSON.parse(JSON.stringify(original));
                         if (original.startDate && original.endDate && original.startDate !== original.endDate) {
-                            const diffMs = new Date(original.endDate).getTime() - new Date(original.startDate).getTime();
-                            const diffDays = Math.round(diffMs / 86400000);
-                            const newStart = new Date(newDate + 'T00:00:00');
-                            const newEnd = new Date(newStart);
-                            newEnd.setDate(newEnd.getDate() + diffDays);
-                            const pad = (n: number) => String(n).padStart(2, '0');
+                            const diffDays = diffDaysBetween(original.endDate, original.startDate);
                             updated.startDate = newDate;
-                            updated.endDate = `${newEnd.getFullYear()}-${pad(newEnd.getMonth()+1)}-${pad(newEnd.getDate())}`;
+                            updated.endDate = addDaysToDateString(newDate, diffDays) ?? newDate;
                             updated.date = newDate;
                         } else {
                             updated.date = newDate;
@@ -4092,8 +4322,14 @@ export default class DaybleCalendarView extends ItemView {
                     } catch { /* intentional */ }
                 })();
             }, { passive: false });
+
+            item.addEventListener('touchcancel', () => { cleanupTouchDrag(); }, { passive: true });
         }
-        item.onclick = async (e) => { e.stopPropagation(); await this.openEventModal(ev.id); };
+        item.onclick = async (e) => {
+            e.stopPropagation();
+            if (Date.now() < this._suppressClicksUntil) return;
+            await this.openEventModal(ev.id);
+        };
         item.oncontextmenu = (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -4454,9 +4690,9 @@ export default class DaybleCalendarView extends ItemView {
                 const innerRecord = (typeof inner === 'object' && inner !== null ? inner as Record<string, unknown> : null);
                 const hostRecord = (typeof candidate === 'object' && candidate !== null ? candidate as Record<string, unknown> : null);
                 let enabled = true;
-                if (hostRecord && typeof hostRecord['enabled'] === 'boolean') enabled = hostRecord['enabled'] as boolean;
-                else if (hostRecord && typeof hostRecord['_loaded'] === 'boolean') enabled = hostRecord['_loaded'] as boolean;
-                else if (innerRecord && typeof innerRecord['enabled'] === 'boolean') enabled = innerRecord['enabled'] as boolean;
+                if (hostRecord && typeof hostRecord['enabled'] === 'boolean') enabled = hostRecord['enabled'];
+                else if (hostRecord && typeof hostRecord['_loaded'] === 'boolean') enabled = hostRecord['_loaded'];
+                else if (innerRecord && typeof innerRecord['enabled'] === 'boolean') enabled = innerRecord['enabled'];
                 if (!enabled) continue;
                 const source: unknown = inner ?? candidate;
                 return { enabled: true, options: this.extractDailyNotesOptions(source) };
@@ -4472,9 +4708,9 @@ export default class DaybleCalendarView extends ItemView {
         if (typeof raw !== 'object' || raw === null) return {};
         const opts = raw as Record<string, unknown>;
         const out: { format?: string; folder?: string; template?: string } = {};
-        if (typeof opts['format'] === 'string') out.format = opts['format'] as string;
-        if (typeof opts['folder'] === 'string') out.folder = opts['folder'] as string;
-        if (typeof opts['template'] === 'string') out.template = opts['template'] as string;
+        if (typeof opts['format'] === 'string') out.format = opts['format'];
+        if (typeof opts['folder'] === 'string') out.folder = opts['folder'];
+        if (typeof opts['template'] === 'string') out.template = opts['template'];
         return out;
     }
 

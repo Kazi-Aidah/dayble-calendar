@@ -1,5 +1,6 @@
 import { App, Modal, Notice, moment } from 'obsidian';
 import type DaybleCalendarPlugin from '../plugin';
+import type DaybleCalendarView from '../CalendarView';
 import type { DaybleEvent } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
 import { randomId } from '../utils';
@@ -187,7 +188,7 @@ export default class QuickAddEventModal extends Modal {
         const nameInput = nameRow.createEl('input', {
             type: 'text',
             cls: 'dayble-quick-name-input',
-            attr: { placeholder: 'e.g. Call dentist, Write report...' }
+            attr: { placeholder: 'Example: call dentist, write report...' }
         });
 
         // Duration dropdown
@@ -220,16 +221,12 @@ export default class QuickAddEventModal extends Modal {
         // Footer buttons
         const footer = c.createDiv({ cls: 'dayble-quick-footer' });
         const cancelBtn = footer.createEl('button', { text: 'Cancel', cls: 'dayble-quick-cancel-btn' });
-        const saveBtn = footer.createEl('button', { text: 'Add Event', cls: 'mod-cta dayble-quick-save-btn' });
+        const saveBtn = footer.createEl('button', { text: 'Add event', cls: 'mod-cta dayble-quick-save-btn' });
 
         cancelBtn.onclick = () => this.close();
 
         const handleSave = async () => {
-            const startTime = timeInput.getValue();
-            if (!startTime) {
-                new Notice('Please set a start time.');
-                return;
-            }
+            const startTime = timeInput.getValue() ?? '00:00';
 
             const taskName = nameInput.value.trim();
             if (!taskName) {
@@ -274,7 +271,7 @@ export default class QuickAddEventModal extends Modal {
             // Save the event
             const leaves = this.app.workspace.getLeavesOfType('dayble-calendar-view');
             if (leaves.length) {
-                const view = leaves[0].view as any;
+                const view = leaves[0].view as DaybleCalendarView;
                 if (view && typeof view.events !== 'undefined') {
                     view.events.push(ev);
                     if (typeof view.saveAllEntries === 'function') {

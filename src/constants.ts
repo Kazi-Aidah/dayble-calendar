@@ -1,4 +1,13 @@
 export const VIEW_TYPE = 'dayble-calendar-view';
+export const SETTINGS_VIEW_TYPE = 'dayble-settings-view';
+
+export const CALENDAR_VIEWS = [
+    { value: 'Month', label: 'Month' },
+    { value: 'Week', label: 'Week' },
+    { value: '3day', label: '3 Day' },
+    { value: 'Day', label: 'Day' },
+    { value: 'Agenda', label: 'Agenda' }
+] as const;
 
 export const timeToMinutes = (s: string): number => {
     if (!s) return 0;

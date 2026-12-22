@@ -333,14 +333,14 @@ export default class EventModal extends Modal {
             if (!match) return;
             const query = match[1].toLowerCase();
             const files = this.app.vault.getFiles()
-                .filter((f: unknown) => f.name && f.name.toLowerCase().includes(query) && !f.name.startsWith('.'))
+                .filter((f) => f.name && f.name.toLowerCase().includes(query) && !f.name.startsWith('.'))
                 .slice(0, 10);
             if (files.length === 0) return;
             suggestionTarget = target;
             suggestionSelectedIndex = 0;
             suggestionContainer = document.createElement('div');
             suggestionContainer.className = 'dayble-link-suggestions dayble-suggestion-container';
-            files.forEach((file: unknown, i: number) => {
+            files.forEach((file, i) => {
                 const item = document.createElement('div');
                 item.textContent = file.name;
                 item.classList.add('dayble-suggestion-item');
@@ -452,8 +452,10 @@ export default class EventModal extends Modal {
 
         const applyDuration = () => {
             const minutes = parseInt(durationSelect.value, 10);
-            const startTime = customStart.getValue();
-            if (!startTime || isNaN(minutes)) return;
+            if (isNaN(minutes) || !startDate.value) return;
+            const existingStart = customStart.getValue();
+            const startTime = existingStart || '00:00';
+            if (!existingStart) customStart.setValue(startTime);
             const startMoment = moment(`${startDate.value} ${startTime}`, 'YYYY-MM-DD HH:mm');
             if (!startMoment.isValid()) return;
             const wholeDays = minutes / 1440;
@@ -468,13 +470,17 @@ export default class EventModal extends Modal {
         };
 
         const syncDurationState = () => {
-            const ready = !!customStart.getValue() && !!startDate.value;
+            const ready = !!startDate.value;
             durationSelect.disabled = !ready;
             if (!ready) releaseDuration();
         };
 
         const onStartTimeChange = () => {
             syncDurationState();
+            if (!customStart.getValue()) {
+                releaseDuration();
+                return;
+            }
             if (durationActive && durationSelect.value) applyDuration();
         };
 
@@ -563,7 +569,6 @@ export default class EventModal extends Modal {
             ).open();
         };
 
-        // A duration can only be derived once a start time exists
         syncDurationState();
 
         const footer = c.createDiv({ cls: 'dayble-modal-footer' });
@@ -629,7 +634,7 @@ export default class EventModal extends Modal {
             }
 
             let finalIsMultiDay = startDate.value !== endDateInput.value;
-            const startTimeVal = customStart.getValue();
+            const startTimeVal = customStart.getValue() ?? (durationActive && customEnd.getValue() ? '00:00' : undefined);
             const endTimeVal = customEnd.getValue();
             payload.time = (startTimeVal && endTimeVal) ? `${startTimeVal}-${endTimeVal}` : (startTimeVal || '');
 
@@ -695,7 +700,8 @@ export default class EventModal extends Modal {
 
     onClose() {
         if (this._suggestionKeydownHandler) {
-            document.removeEventListener('keydown', this._suggestionKeydownHandler as EventListener);
+            // Must pass the same capture flag used when the listener was added.
+            document.removeEventListener('keydown', this._suggestionKeydownHandler as EventListener, { capture: true });
             this._suggestionKeydownHandler = undefined;
         }
         document.querySelectorAll('.dayble-suggestion-container').forEach(el => el.remove());

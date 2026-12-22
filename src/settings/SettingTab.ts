@@ -12,34 +12,397 @@ import type EventStyleSettingsModal from './EventStyleSettingsModal';
 import ColorSwatchesModal from '../modals/ColorSwatchesModal';
 import DurationPresetsModal from '../modals/DurationPresetsModal';
 import CommandVisibilityModal from '../modals/CommandVisibilityModal';
+import ViewVisibilityModal from '../modals/ViewVisibilityModal';
 
 type EventStyleSettingsModalCtor = typeof EventStyleSettingsModal;
+
+const ICON_PLACEMENT_OPTIONS: Array<{ value: NonNullable<DaybleSettings['iconPlacement']>; label: string }> = [
+    { value: 'left-top', label: 'Left top' },
+    { value: 'left', label: 'Left center' },
+    { value: 'left-bottom', label: 'Left bottom' },
+    { value: 'right-top', label: 'Right top' },
+    { value: 'right', label: 'Right center' },
+    { value: 'right-bottom', label: 'Right bottom' },
+    { value: 'top-left', label: 'Top left' },
+    { value: 'top', label: 'Top center' },
+    { value: 'top-right', label: 'Top right' },
+    { value: 'bottom-left', label: 'Bottom left' },
+    { value: 'bottom', label: 'Bottom center' },
+    { value: 'bottom-right', label: 'Bottom right' },
+    { value: 'hidden', label: 'Hidden' }
+];
+
+const ICON_PLACEMENT_OVERRIDE_OPTIONS = [
+    { value: 'inherit', label: 'Same as global' },
+    ...ICON_PLACEMENT_OPTIONS
+];
+
+const ALIGN_OPTIONS = [
+    { value: 'left', label: 'Left' },
+    { value: 'center', label: 'Center' },
+    { value: 'right', label: 'Right' },
+    { value: 'center-left', label: 'Center-left' }
+];
+
+const ALIGN_OVERRIDE_OPTIONS = [
+    { value: 'inherit', label: 'Same as global' },
+    ...ALIGN_OPTIONS
+];
+
+const SHAPE_OPTIONS = [
+    { value: 'square', label: 'Sharp' },
+    { value: 'round', label: 'Round' },
+    { value: 'squircle', label: 'Squircle' },
+    { value: 'scoop', label: 'Scoop' },
+    { value: 'bevel', label: 'Bevel' },
+    { value: 'notch', label: 'Notch' }
+];
+
+const SHAPE_OVERRIDE_OPTIONS = [
+    { value: 'inherit', label: 'Same as global' },
+    ...SHAPE_OPTIONS
+];
+
+type SettingsTabId = 'general' | 'appearance' | 'event-styles' | 'data';
+
+const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string }> = [
+    { id: 'general', label: 'General' },
+    { id: 'appearance', label: 'Appearance' },
+    { id: 'event-styles', label: 'Event Styles' },
+    { id: 'data', label: 'Data' }
+];
+
+const APPEARANCE_SECTION_TITLE_KEYS: Record<string, string> = {
+    'Background & border': 'background-border',
+    Icon: 'icon',
+    Date: 'date',
+    'Title & description': 'title-description',
+    'Radius and shape': 'radius-shape',
+    'Size & spacing': 'size-spacing',
+    'Completed events': 'completed-events',
+    'Past dates': 'past-dates'
+};
+
+const GENERAL_SECTION_TITLE_KEYS: Record<string, string> = {
+    Basics: 'basics',
+    Views: 'views',
+    'Date formats': 'date-formats',
+    Mobile: 'mobile',
+    'Extra Features': 'extra-features'
+};
+
+interface SettingsSearchEntry {
+    tab: SettingsTabId;
+    tabLabel: string;
+    name: string;
+    description: string;
+    sectionTitle: string | null;
+    context: string;
+    kind: 'setting' | 'section' | 'heading' | 'category';
+    categoryId?: string;
+}
 
 export default class DaybleSettingTab extends PluginSettingTab {
     plugin: DaybleCalendarPlugin;
     EventStyleSettingsModal?: EventStyleSettingsModalCtor;
-    _activeTab = 'general';
+    _activeTab: SettingsTabId = 'general';
+    _searchIndex?: SettingsSearchEntry[];
+    _stylingOverrideOpen = { styling: false, day: false, week: false, agenda: false };
+    _generalSectionOpen: Record<string, boolean> = {
+        basics: true,
+        views: false,
+        'date-formats': false,
+        mobile: false,
+        'extra-features': false
+    };
+    _appearanceSectionOpen: Record<string, boolean> = {
+        'background-border': false,
+        icon: false,
+        date: false,
+        'title-description': false,
+        'radius-shape': false,
+        'size-spacing': false,
+        'completed-events': false,
+        'past-dates': false
+    };
 
     constructor(app: App, plugin: DaybleCalendarPlugin, EventStyleSettingsModal?: EventStyleSettingsModalCtor) {
         super(app, plugin);
         this.plugin = plugin;
         this.EventStyleSettingsModal = EventStyleSettingsModal;
     }
+    private renderSettingsSearch(containerEl: HTMLElement): void {
+        const searchWrap = containerEl.createDiv({ cls: 'dayble-settings-search' });
+        const searchContainer = searchWrap.createDiv({ cls: 'search-input-container' });
+        const input = searchContainer.createEl('input', {
+            attr: {
+                enterkeyhint: 'search',
+                type: 'search',
+                spellcheck: 'false',
+                placeholder: 'Search plugin settings…',
+                'aria-label': 'Search plugin settings',
+                autocomplete: 'off'
+            }
+        });
+        const resultsEl = searchWrap.createDiv({
+            cls: 'dayble-settings-search-results',
+            attr: { role: 'listbox' }
+        });
+
+        const hideResults = () => {
+            resultsEl.removeClass('is-visible');
+            resultsEl.empty();
+        };
+        const clearButton = searchContainer.createDiv({ cls: 'search-input-clear-button' });
+        clearButton.addEventListener('click', () => {
+            input.value = '';
+            hideResults();
+            input.focus();
+        });
+
+        const runSearch = () => {
+            const query = input.value.trim().toLowerCase();
+            if (!query) {
+                hideResults();
+                return;
+            }
+            const terms = query.split(/\s+/).filter(Boolean);
+            const index = this.buildSearchIndex();
+            const matches = index.map(entry => {
+                const name = entry.name.toLowerCase();
+                const description = entry.description.toLowerCase();
+                const context = entry.context.toLowerCase();
+                const haystack = `${name} ${description} ${context} ${entry.tabLabel.toLowerCase()}`;
+                if (!terms.every(term => haystack.includes(term))) return null;
+                let score = 0;
+                if (name === query) score += 100;
+                else if (name.startsWith(query)) score += 70;
+                else if (name.includes(query)) score += 50;
+                else if (terms.every(term => name.includes(term))) score += 40;
+                if (context.includes(query)) score += 10;
+                if (description.includes(query)) score += 5;
+                return { entry, score };
+            }).filter((match): match is { entry: SettingsSearchEntry; score: number } => match !== null)
+                .sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name))
+                .slice(0, 20);
+
+            resultsEl.empty();
+            if (matches.length === 0) {
+                resultsEl.createDiv({ cls: 'dayble-settings-search-empty', text: 'No matching settings.' });
+            } else {
+                matches.forEach(({ entry }) => {
+                    const result = resultsEl.createDiv({
+                        cls: 'dayble-settings-search-result',
+                        attr: { role: 'option', tabindex: '0' }
+                    });
+                    result.createSpan({ cls: 'dayble-settings-search-result-name', text: entry.name });
+                    result.createSpan({ cls: 'dayble-settings-search-result-context', text: entry.context });
+                    const choose = () => {
+                        hideResults();
+                        input.value = '';
+                        this.navigateToSearchEntry(entry);
+                    };
+                    result.addEventListener('click', choose);
+                    result.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            choose();
+                        }
+                    });
+                });
+            }
+            resultsEl.addClass('is-visible');
+        };
+
+        input.addEventListener('input', runSearch);
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                input.value = '';
+                hideResults();
+                input.blur();
+            } else if (e.key === 'Enter') {
+                const first = resultsEl.querySelector<HTMLElement>('.dayble-settings-search-result');
+                if (first) {
+                    e.preventDefault();
+                    first.click();
+                }
+            }
+        });
+    }
+
+    private buildSearchIndex(): SettingsSearchEntry[] {
+        if (this._searchIndex) return this._searchIndex;
+        const entries: SettingsSearchEntry[] = [];
+        const seen = new Set<string>();
+        const addEntry = (entry: SettingsSearchEntry) => {
+            const key = `${entry.tab}|${entry.kind}|${entry.name}|${entry.sectionTitle ?? ''}|${entry.categoryId ?? ''}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+            entries.push(entry);
+        };
+
+        SETTINGS_TABS.forEach(tab => {
+            const probe = new DaybleSettingTab(this.app, this.plugin, this.EventStyleSettingsModal);
+            probe._activeTab = tab.id;
+            probe.display();
+            const root = probe.containerEl;
+
+            root.querySelectorAll<HTMLElement>('details').forEach(details => {
+                const title = details.querySelector(':scope > summary .dayble-override-title')?.textContent?.trim();
+                if (!title) return;
+                const description = details.querySelector(':scope > summary .dayble-override-desc')?.textContent?.trim() || '';
+                const parentDetails = details.parentElement?.closest<HTMLElement>('details');
+                const parentTitle = parentDetails?.querySelector(':scope > summary .dayble-override-title')?.textContent?.trim();
+                addEntry({
+                    tab: tab.id,
+                    tabLabel: tab.label,
+                    name: title,
+                    description,
+                    sectionTitle: title,
+                    context: parentTitle ? `${tab.label} · ${parentTitle}` : tab.label,
+                    kind: 'section'
+                });
+            });
+
+            root.querySelectorAll<HTMLElement>('.setting-item.setting-item-heading').forEach(heading => {
+                const name = heading.querySelector('.setting-item-name')?.textContent?.trim();
+                if (!name) return;
+                const details = heading.closest<HTMLElement>('details');
+                const sectionTitle = details?.querySelector(':scope > summary .dayble-override-title')?.textContent?.trim() || null;
+                addEntry({
+                    tab: tab.id,
+                    tabLabel: tab.label,
+                    name,
+                    description: heading.querySelector('.setting-item-description')?.textContent?.trim() || '',
+                    sectionTitle,
+                    context: sectionTitle ? `${tab.label} · ${sectionTitle}` : tab.label,
+                    kind: 'heading'
+                });
+            });
+
+            root.querySelectorAll<HTMLElement>('.setting-item:not(.setting-item-heading)').forEach(row => {
+                const name = row.querySelector('.setting-item-name')?.textContent?.trim();
+                if (!name) return;
+                const details = row.closest<HTMLElement>('details');
+                const sectionTitle = details?.querySelector(':scope > summary .dayble-override-title')?.textContent?.trim() || null;
+                let headingContext: string | null = null;
+                if (!sectionTitle) {
+                    let prev = row.previousElementSibling;
+                    while (prev) {
+                        if (prev.classList.contains('setting-item-heading')) {
+                            headingContext = prev.querySelector('.setting-item-name')?.textContent?.trim() || null;
+                            break;
+                        }
+                        prev = prev.previousElementSibling;
+                    }
+                }
+                addEntry({
+                    tab: tab.id,
+                    tabLabel: tab.label,
+                    name,
+                    description: row.querySelector('.setting-item-description')?.textContent?.trim() || '',
+                    sectionTitle,
+                    context: sectionTitle
+                        ? `${tab.label} · ${sectionTitle}`
+                        : headingContext ? `${tab.label} · ${headingContext}` : tab.label,
+                    kind: 'setting'
+                });
+            });
+        });
+
+        (this.plugin.settings.eventCategories || []).forEach(category => {
+            const name = (category.name || 'Untitled style').trim();
+            addEntry({
+                tab: 'event-styles',
+                tabLabel: 'Event Styles',
+                name,
+                description: 'Event style',
+                sectionTitle: null,
+                context: 'Event Styles',
+                kind: 'category',
+                categoryId: category.id
+            });
+        });
+
+        this._searchIndex = entries;
+        return entries;
+    }
+
+    private openSectionsForSearchEntry(entry: SettingsSearchEntry): void {
+        const section = entry.sectionTitle || entry.name;
+        if (section === 'Styling overrides' || section === 'Day styling' || section === 'Week styling' || section === 'Agenda styling') {
+            this._stylingOverrideOpen.styling = true;
+            if (section === 'Day styling') this._stylingOverrideOpen.day = true;
+            if (section === 'Week styling') this._stylingOverrideOpen.week = true;
+            if (section === 'Agenda styling') this._stylingOverrideOpen.agenda = true;
+            return;
+        }
+        const generalKey = GENERAL_SECTION_TITLE_KEYS[section];
+        if (generalKey) {
+            this._generalSectionOpen[generalKey] = true;
+            return;
+        }
+        const appearanceKey = APPEARANCE_SECTION_TITLE_KEYS[section];
+        if (appearanceKey) {
+            this._appearanceSectionOpen[appearanceKey] = true;
+        }
+    }
+
+    private findSearchTarget(entry: SettingsSearchEntry): HTMLElement | null {
+        if (entry.kind === 'category' && entry.categoryId) {
+            return Array.from(this.containerEl.querySelectorAll<HTMLElement>('.dayble-settings-style-row'))
+                .find(row => row.dataset.id === entry.categoryId) ?? null;
+        }
+        if (entry.kind === 'section') {
+            const title = Array.from(this.containerEl.querySelectorAll<HTMLElement>('.dayble-override-title'))
+                .find(el => el.textContent?.trim() === entry.name);
+            return title?.closest<HTMLElement>('summary') ?? null;
+        }
+        if (entry.kind === 'heading') {
+            const matches = Array.from(this.containerEl.querySelectorAll<HTMLElement>('.setting-item.setting-item-heading .setting-item-name'))
+                .filter(el => el.textContent?.trim() === entry.name);
+            const name = entry.sectionTitle
+                ? matches.find(el => el.closest('details')?.querySelector(':scope > summary .dayble-override-title')?.textContent?.trim() === entry.sectionTitle)
+                : matches[0];
+            return name?.closest<HTMLElement>('.setting-item') ?? null;
+        }
+        const rows = Array.from(this.containerEl.querySelectorAll<HTMLElement>('.setting-item:not(.setting-item-heading)'));
+        return rows.find(row => {
+            if (row.querySelector('.setting-item-name')?.textContent?.trim() !== entry.name) return false;
+            if (!entry.sectionTitle) return true;
+            const sectionTitle = row.closest('details')?.querySelector(':scope > summary .dayble-override-title')?.textContent?.trim() || null;
+            return sectionTitle === entry.sectionTitle;
+        }) ?? null;
+    }
+
+    private navigateToSearchEntry(entry: SettingsSearchEntry): void {
+        this._activeTab = entry.tab;
+        this.openSectionsForSearchEntry(entry);
+        this.display();
+        const win = this.containerEl.ownerDocument.defaultView ?? window;
+        win.requestAnimationFrame(() => {
+            const target = this.findSearchTarget(entry);
+            if (!target) return;
+            target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            target.classList.add('dayble-settings-search-target');
+            win.setTimeout(() => {
+                target.classList.remove('dayble-settings-search-target');
+            }, 1600);
+        });
+    }
+
     display(): void {
         const scrollPos = this.containerEl.scrollTop;
         const { containerEl } = this;
         containerEl.empty();
+        containerEl.addClass('dayble-settings-content');
+        this._searchIndex = undefined;
 
         // --- TABS ---
         const tabContainer = containerEl.createDiv();
         tabContainer.addClass('act-tabs-container');
 
-        const tabs = [
-            { id: 'general', label: 'General' },
-            { id: 'appearance', label: 'Appearance' },
-            { id: 'event-styles', label: 'Event Styles' },
-            { id: 'data', label: 'Data' },
-        ];
+        const tabs = SETTINGS_TABS;
 
         tabs.forEach((tab) => {
             const btn = tabContainer.createEl('button', { text: tab.label });
@@ -56,6 +419,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
             };
         });
 
+        this.renderSettingsSearch(containerEl);
+
         if (this._activeTab === 'general') {
 
         new Setting(containerEl)
@@ -70,7 +435,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Storage folder')
-            .setDesc('Folder to store calendar events. Data is stored in monthly JSON files.')
+            .setDesc('Folder for monthly event files.')
             .addButton(b => {
                 b.setButtonText(this.plugin.settings.entriesFolder?.trim() ? this.plugin.settings.entriesFolder : 'Unset')
                     .onClick(() => {
@@ -126,7 +491,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Enable 5 minute intervals')
-            .setDesc('Use 5-minute intervals in the day and 3-day views instead of 15-minute intervals.')
+            .setDesc('Use 5-minute intervals in day and 3-day views.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.enableFiveMinIntervals ?? true)
                     .onChange(async v => {
@@ -139,7 +504,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Replace new tab with calendar')
-            .setDesc('Automatically open the dayble calendar instead of the default empty new tab.')
+            .setDesc('Open the calendar instead of a blank new tab.')
             .addToggle(t => {
                 t.setValue(!!this.plugin.settings.replaceHomepageWithSidecards)
                     .onChange(async v => {
@@ -149,9 +514,9 @@ export default class DaybleSettingTab extends PluginSettingTab {
             });
 
         const dateFormatHeading = new Setting(containerEl).setName('Date formats').setHeading();
-        dateFormatHeading.descEl.createSpan({ text: 'Customize how dates appear in different views. ' });
+        dateFormatHeading.descEl.createSpan({ text: 'For more syntax, refer to ' });
         dateFormatHeading.descEl.createEl('a', {
-            text: 'Check here for more syntax.',
+            text: 'Format reference',
             href: 'https://momentjs.com/docs/#/displaying/format/'
         });
 
@@ -200,7 +565,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         const update3DayTitleDesc = (val: string) => {
             threeDayTitleSetting.descEl.empty();
-            threeDayTitleSetting.descEl.createSpan({ text: 'Your current format for 3-day view: ' });
+            threeDayTitleSetting.descEl.createSpan({ text: '3 Day title: ' });
 
             let label = '';
             const d = moment();
@@ -258,7 +623,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         const update3DayDateDesc = (val: string) => {
             threeDayDateSetting.descEl.empty();
-            threeDayDateSetting.descEl.createSpan({ text: 'Your current format for 3-day dates: ' });
+            threeDayDateSetting.descEl.createSpan({ text: '3 Day date: ' });
             const span = threeDayDateSetting.descEl.createSpan({ text: moment().format(val || 'ddd D') });
             span.setCssStyles({ fontWeight: 'bold', color: 'var(--color-accent)' });
         };
@@ -292,7 +657,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         const updateDayTitleDesc = (val: string) => {
             dayTitleSetting.descEl.empty();
-            dayTitleSetting.descEl.createSpan({ text: 'Your current format for Day View: ' });
+            dayTitleSetting.descEl.createSpan({ text: 'Day title: ' });
             const span = dayTitleSetting.descEl.createSpan({ text: moment().format(val || 'dddd, D MMMM') });
             span.setCssStyles({ fontWeight: 'bold', color: 'var(--color-accent)' });
         };
@@ -326,7 +691,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         const updateAgendaTitleDesc = (val: string) => {
             agendaTitleSetting.descEl.empty();
-            agendaTitleSetting.descEl.createSpan({ text: 'Your current format for Agenda View: ' });
+            agendaTitleSetting.descEl.createSpan({ text: 'Agenda title: ' });
             const span = agendaTitleSetting.descEl.createSpan({ text: moment().format(val || 'MMMM YYYY') });
             span.setCssStyles({ fontWeight: 'bold', color: 'var(--color-accent)' });
         };
@@ -360,7 +725,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         const updateAgendaDateDesc = (val: string) => {
             agendaDateSetting.descEl.empty();
-            agendaDateSetting.descEl.createSpan({ text: 'Your current format for Agenda Date: ' });
+            agendaDateSetting.descEl.createSpan({ text: 'Agenda date: ' });
             const span = agendaDateSetting.descEl.createSpan({ text: moment().format(val || 'dddd, D MMMM') });
             span.setCssStyles({ fontWeight: 'bold', color: 'var(--color-accent)' });
         };
@@ -395,7 +760,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Show copy text option')
-            .setDesc('Show copy text in the event context menu to copy title and description')
+            .setDesc('Show copy text in the event context menu.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.showCopyTextOption ?? false)
                     .onChange(async v => {
@@ -406,7 +771,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Only show pinned events in month view')
-            .setDesc('Shows only pinned events in month view. All events still appear in day & agenda views')
+            .setDesc('Show only pinned events in month view.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.onlyShowPinnedEventsMonth ?? false)
                     .onChange(async v => {
@@ -419,7 +784,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Only show pinned events in week view')
-            .setDesc('Shows only pinned events in week view. All events still appear in day & agenda views')
+            .setDesc('Show only pinned events in week view.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.onlyShowPinnedEventsWeek ?? false)
                     .onChange(async v => {
@@ -432,7 +797,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Only show pinned events in agenda view')
-            .setDesc('Shows only pinned events in agenda view. All events still appear in day view')
+            .setDesc('Show only pinned events in agenda view.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.onlyShowPinnedEventsAgenda ?? false)
                     .onChange(async v => {
@@ -541,7 +906,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Holder placement')
-            .setDesc('Place the holder toggle (left, right, or hidden)')
+            .setDesc('Place holder toggle left, right, or hidden.')
             .addDropdown(d => {
                 d.addOption('left', 'Left')
                  .addOption('right', 'Right')
@@ -561,7 +926,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Show current time line')
-            .setDesc('Show a current time indicator in day and 3-day view.')
+            .setDesc('Show current time line in day views.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.showCurrentTimeLine ?? true)
                     .onChange(async v => {
@@ -574,7 +939,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Scroll to current time in day view')
-            .setDesc('Automatically scroll to the current time when opening day or 3-day view.')
+            .setDesc('Auto-scroll to current time on open.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.scrollToCurrentTime ?? true)
                     .onChange(async v => {
@@ -585,7 +950,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Day split view')
-            .setDesc('Split the day view into morning and afternoon columns on desktop.')
+            .setDesc('Split day view into morning and afternoon.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.todayModalSplitView ?? true)
                     .onChange(async v => {
@@ -598,7 +963,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Quick add for new events')
-            .setDesc('When clicking a day to create an event, open the quick add modal instead of the full editor. The add event commands and buttons still open the full editor.')
+            .setDesc('Use quick add when clicking a day to add an event.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.quickAddForNewEvents ?? false)
                     .onChange(async v => {
@@ -609,7 +974,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Duration presets')
-            .setDesc('Customize the duration options shown in the event duration dropdown.')
+            .setDesc('Edit event duration dropdown options.')
             .addButton(b => {
                 b.setButtonText('Edit presets')
                     .onClick(() => {
@@ -619,7 +984,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Prefill current time on today click')
-            .setDesc('When clicking today\'s cell to add a new event, prefill the start time with the current time.')
+            .setDesc('Prefill start time with current time.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.prefillStartTimeOnTodayClick ?? false)
                     .onChange(async v => {
@@ -632,7 +997,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Open daily note on date click')
-            .setDesc('Clicking a date number in month or week view opens that day\'s daily note in a new tab.')
+            .setDesc('Open daily note when clicking a date.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.openDailyNoteOnDateClick ?? true)
                     .onChange(async v => {
@@ -645,7 +1010,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Disable touch support')
-            .setDesc('Disable touch interactions (drag, long-press, selection) on mobile. Use only mouse/tap events.')
+            .setDesc('Disable touch drag and selection on mobile.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.disableTouchSupport ?? false)
                     .onChange(async v => {
@@ -665,14 +1030,14 @@ export default class DaybleSettingTab extends PluginSettingTab {
             if (mobileDayFormatSetting === undefined) return;
             const fmt = val ?? this.plugin.settings.mobileDayDateFormat ?? 'ddd D';
             mobileDayFormatSetting.descEl.empty();
-            mobileDayFormatSetting.descEl.createSpan({ text: 'Moment.js format for day numbers in the mobile two-column grid. Your current format: ' });
+            mobileDayFormatSetting.descEl.createSpan({ text: 'Mobile format: ' });
             const span = mobileDayFormatSetting.descEl.createSpan({ text: fmt ? moment().format(fmt) : '' });
             span.setCssStyles({ fontWeight: 'bold', color: 'var(--color-accent)' });
         };
 
         new Setting(containerEl)
             .setName('Two-column grid on mobile')
-            .setDesc('Forces the month/week grid into 2 columns instead of 7 on mobile (.is-mobile) or very narrow screens (700px and below). The SUN/MON header row is hidden and the weekday moves onto each date (e.g. "SUN 1").')
+            .setDesc('Use a 2-column month/week grid on mobile.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.mobileTwoColumnGrid ?? false)
                     .onChange(async v => {
@@ -716,7 +1081,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Enable weekly notes')
-            .setDesc('Show a notes section below the calendar in weekly view')
+            .setDesc('Show weekly notes in week view.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.weeklyNotesEnabled ?? true)
                     .onChange(v => {
@@ -730,7 +1095,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Copy calendar as Markdown')
-            .setDesc('Enable a header button to copy the current calendar view as a Markdown table.')
+            .setDesc('Add a header button to copy as Markdown.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.showCopyCalendarIcon ?? false)
                     .onChange(async value => {
@@ -745,7 +1110,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Save view as image')
-            .setDesc('Enable a header button to save the current calendar view as an image.')
+            .setDesc('Add a header button to save as image.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.showSaveImageIcon ?? false)
                     .onChange(async value => {
@@ -770,7 +1135,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         const imageFolderSetting = new Setting(containerEl)
             .setName('Save image folder')
-            .setDesc('The folder where the calendar image will be saved.')
+            .setDesc('Folder for saved calendar images.')
             .addButton(b => {
                 b.setButtonText(this.plugin.settings.saveImageFolder?.trim() ? this.plugin.settings.saveImageFolder : 'Root')
                     .onClick(() => {
@@ -795,15 +1160,233 @@ export default class DaybleSettingTab extends PluginSettingTab {
         // ---- Edit commands modal ----
         new Setting(containerEl)
             .setName('Display commands')
-            .setDesc('Choose which plugin commands are visible in the command palette.')
+            .setDesc('Choose which commands show in the palette.')
             .addButton(b => {
                 b.setButtonText('Edit commands')
                     .onClick(() => {
                         try {
                             new CommandVisibilityModal(this.app, this.plugin).open();
-                        } catch (_) {}
+                        } catch (e) {
+                            console.error('Dayble Calendar: failed to open command visibility modal', e);
+                        }
                     });
             });
+
+        new Setting(containerEl)
+            .setName('Visible view types')
+            .setDesc('Choose which views show in the view dropdown.')
+            .addButton(b => {
+                b.setButtonText('Edit views')
+                    .onClick(() => {
+                        try {
+                            new ViewVisibilityModal(this.app, this.plugin).open();
+                        } catch (e) {
+                            console.error('Dayble Calendar: failed to open view visibility modal', e);
+                        }
+                    });
+            });
+
+        new Setting(containerEl)
+            .setName('Default agenda filter')
+            .setDesc('Events shown by the agenda view.')
+            .addDropdown(d => {
+                d.addOption('all', 'Show all')
+                    .addOption('today', 'Today only')
+                    .addOption('upcoming', 'Upcoming')
+                    .setValue(this.plugin.settings.agendaFilter ?? 'all')
+                    .onChange(async v => {
+                        this.plugin.settings.agendaFilter = v as DaybleSettings['agendaFilter'];
+                        await this.plugin.saveSettings();
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            });
+
+        // Group General settings into collapsible sections.
+        const generalRows = new Map<string, HTMLElement>();
+        Array.from(containerEl.children).forEach((child) => {
+            const el = child as HTMLElement;
+            if (!el.classList.contains('setting-item') || el.classList.contains('setting-item-heading')) return;
+            const name = el.querySelector('.setting-item-name')?.textContent?.trim();
+            if (name && !generalRows.has(name)) generalRows.set(name, el);
+        });
+
+        const createGeneralSection = (key: string, title: string, description: string, defaultOpen: boolean) => {
+            const details = containerEl.createEl('details', {
+                cls: 'dayble-override-section dayble-appearance-section dayble-general-section'
+            });
+            if (this._generalSectionOpen[key] ?? defaultOpen) details.open = true;
+            details.addEventListener('toggle', () => {
+                this._generalSectionOpen[key] = details.open;
+            });
+            const summary = details.createEl('summary', { cls: 'dayble-override-summary' });
+            const chevron = summary.createSpan({ cls: 'dayble-override-chevron' });
+            setIcon(chevron, 'chevron-right');
+            const textWrap = summary.createDiv({ cls: 'dayble-override-summary-text' });
+            const titleEl = textWrap.createSpan({ cls: 'dayble-override-title', text: title });
+            titleEl.setAttribute('role', 'heading');
+            titleEl.setAttribute('aria-level', '3');
+            const descEl = textWrap.createSpan({ cls: 'dayble-override-desc', text: description });
+            const body = details.createDiv({ cls: 'dayble-override-body dayble-appearance-section-body dayble-general-section-body' });
+            return { details, body, descEl };
+        };
+
+        type GeneralGroupItem = string | { heading: string; settings: string[] };
+        const createGeneralSubheading = (parent: HTMLElement, title: string) => {
+            const heading = new Setting(parent).setName(title).setHeading();
+            heading.settingEl.addClass('dayble-general-subheading');
+        };
+
+        const generalGroups: Array<{
+            key: string;
+            title: string;
+            description: string;
+            defaultOpen: boolean;
+            items: GeneralGroupItem[];
+        }> = [
+            {
+                key: 'basics',
+                title: 'Basics',
+                description: 'Core calendar behavior and storage.',
+                defaultOpen: true,
+                items: [
+                    'Latest release notes',
+                    'Storage folder',
+                    'Week start day',
+                    'Time format',
+                    'Replace new tab with calendar'
+                ]
+            },
+            {
+                key: 'views',
+                title: 'Views',
+                description: 'Visible views and view-specific options.',
+                defaultOpen: false,
+                items: [
+                    'Visible view types',
+                    {
+                        heading: 'Week view',
+                        settings: [
+                            'Enable weekly notes'
+                        ]
+                    },
+                    {
+                        heading: 'Day view',
+                        settings: [
+                            'Enable 5 minute intervals',
+                            'Show current time line',
+                            'Scroll to current time in day view',
+                            'Day split view'
+                        ]
+                    },
+                    {
+                        heading: 'Agenda view',
+                        settings: [
+                            'Default agenda filter'
+                        ]
+                    },
+                    {
+                        heading: 'Pinned filters',
+                        settings: [
+                            'Only show pinned events in month view',
+                            'Only show pinned events in week view',
+                            'Only show pinned events in agenda view'
+                        ]
+                    }
+                ]
+            },
+            {
+                key: 'date-formats',
+                title: 'Date formats',
+                description: 'For more syntax, refer to ',
+                defaultOpen: false,
+                items: [
+                    'Week title',
+                    '3-day title',
+                    '3-day dates',
+                    'Day title',
+                    'Agenda title',
+                    'Agenda dates'
+                ]
+            },
+            {
+                key: 'mobile',
+                title: 'Mobile',
+                description: 'Options for the mobile layout.',
+                defaultOpen: false,
+                items: [
+                    'Two-column grid on mobile',
+                    'Mobile day number format'
+                ]
+            },
+            {
+                key: 'extra-features',
+                title: 'Extra Features',
+                description: 'Additional tools and misc options.',
+                defaultOpen: false,
+                items: [
+                    'Display commands',
+                    'Holder placement',
+                    {
+                        heading: 'Event creation',
+                        settings: [
+                            'Quick add for new events',
+                            'Duration presets',
+                            'Prefill current time on today click'
+                        ]
+                    },
+                    {
+                        heading: 'Sounds',
+                        settings: [
+                            'Sound on mark complete',
+                            'Day view: sound on switching to next event'
+                        ]
+                    },
+                    {
+                        heading: 'Other',
+                        settings: [
+                            'Show copy text option',
+                            'Open daily note on date click',
+                            'Disable touch support',
+                            'Copy calendar as Markdown',
+                            'Save view as image',
+                            'Save image folder'
+                        ]
+                    }
+                ]
+            }
+        ];
+
+        generalGroups.forEach(group => {
+            const section = createGeneralSection(group.key, group.title, group.description, group.defaultOpen);
+            const appendSetting = (settingName: string) => {
+                const row = generalRows.get(settingName);
+                if (row) section.body.appendChild(row);
+            };
+            group.items.forEach(item => {
+                if (typeof item === 'string') {
+                    appendSetting(item);
+                    return;
+                }
+                createGeneralSubheading(section.body, item.heading);
+                item.settings.forEach(appendSetting);
+            });
+            if (group.key === 'date-formats') {
+                section.descEl.createEl('a', {
+                    text: 'Format reference',
+                    href: 'https://momentjs.com/docs/#/displaying/format/',
+                    attr: { target: '_blank', rel: 'noopener' }
+                });
+            }
+        });
+
+        const obsoleteGeneralHeadings = new Set(['Date formats', 'Context menu', 'Sounds', 'Interface']);
+        Array.from(containerEl.children).forEach((child) => {
+            const heading = child as HTMLElement;
+            if (!heading.classList.contains('setting-item') || !heading.classList.contains('setting-item-heading')) return;
+            const name = heading.querySelector('.setting-item-name')?.textContent?.trim();
+            if (name && obsoleteGeneralHeadings.has(name)) heading.remove();
+        });
 
         } // end general tab
 
@@ -922,7 +1505,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
             }
 
             const placement = settings.iconPlacement ?? 'left';
-            eventIcon.setCssStyles({ display: placement === 'none' ? 'none' : 'block' });
+            const iconsHidden = placement === 'none' || placement === 'hidden';
+            eventIcon.setCssStyles({ display: iconsHidden ? 'none' : 'block' });
 
             Array.from(eventBox.classList).forEach(cls => {
                 if (cls.startsWith('dayble-icon-placement-')) {
@@ -1021,6 +1605,37 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         updateEventPreview();
 
+        // Adds a slider for a view override; reset clears the override so it inherits the global value.
+        const addSliderWithInherit = (
+            parent: HTMLElement,
+            name: string,
+            desc: string,
+            limits: [number, number, number],
+            override: number | undefined,
+            globalValue: number,
+            onChange: (v: number | undefined) => void | Promise<void>
+        ) => {
+            let slider: SliderComponent;
+            new Setting(parent)
+                .setName(name)
+                .setDesc(desc)
+                .addSlider(s => {
+                    slider = s;
+                    s.setLimits(limits[0], limits[1], limits[2])
+                        .setValue(override ?? globalValue)
+                        .onChange(v => { void onChange(v); })
+                        .setDynamicTooltip();
+                })
+                .addExtraButton(b => {
+                    b.setIcon('rotate-ccw')
+                        .setTooltip('Use global value')
+                        .onClick(() => {
+                            slider.setValue(globalValue);
+                            void onChange(undefined);
+                        });
+                });
+        };
+
         // Adds a slider setting with a reset-to-default button to its right.
         const addSliderWithReset = (
             name: string,
@@ -1053,7 +1668,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Default event color')
-            .setDesc('Default color for events when no category or user color is set.')
+            .setDesc('Default color when no color is set.')
             .addDropdown(d => {
                 const swatches = [
                     ...(this.plugin.settings.swatches || []),
@@ -1111,7 +1726,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Event tooltips')
-            .setDesc('Show detailed tooltips when hovering over events.')
+            .setDesc('Show detailed tooltips on hover.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.tooltipEnabled ?? false)
                     .onChange(async v => {
@@ -1122,11 +1737,11 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     });
             });
 
-        new Setting(containerEl).setName('Background & Border').setHeading();
+        new Setting(containerEl).setName('Background & border').setHeading();
 
         addSliderWithReset(
             'Event background opacity',
-            'Controls transparency of event backgrounds.',
+            'Background transparency.',
             [0, 1, 0.05],
             this.plugin.settings.eventBgOpacity ?? DEFAULT_SETTINGS.eventBgOpacity,
             DEFAULT_SETTINGS.eventBgOpacity,
@@ -1142,7 +1757,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         addSliderWithReset(
             'Event border thickness',
-            'Controls event border thickness (0-5px)',
+            'Border thickness (0-5px).',
             [0, 5, 0.25],
             this.plugin.settings.eventBorderWidth ?? DEFAULT_SETTINGS.eventBorderWidth,
             DEFAULT_SETTINGS.eventBorderWidth,
@@ -1158,7 +1773,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         addSliderWithReset(
             'Event border opacity',
-            'Controls border color opacity for colored events (0-1)',
+            'Border color opacity (0-1).',
             [0, 1, 0.05],
             this.plugin.settings.eventBorderOpacity ?? DEFAULT_SETTINGS.eventBorderOpacity,
             DEFAULT_SETTINGS.eventBorderOpacity,
@@ -1178,20 +1793,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
             .setName('Icon placement')
             .setDesc('Position of event icon')
             .addDropdown(d => {
-                d.addOption('left-top', 'Left Top')
-                    .addOption('left', 'Left Center')
-                    .addOption('left-bottom', 'Left Bottom')
-                    .addOption('right-top', 'Right Top')
-                    .addOption('right', 'Right Center')
-                    .addOption('right-bottom', 'Right Bottom')
-                    .addOption('none', 'None')
-                    .addOption('top', 'Top center')
-                    .addOption('top-left', 'Top left')
-                    .addOption('top-right', 'Top right')
-                    .addOption('bottom', 'Bottom center')
-                    .addOption('bottom-left', 'Bottom left')
-                    .addOption('bottom-right', 'Bottom right')
-                    .setValue(this.plugin.settings.iconPlacement ?? 'left')
+                ICON_PLACEMENT_OPTIONS.forEach(option => { d.addOption(option.value, option.label); });
+                d.setValue(this.plugin.settings.iconPlacement ?? 'left')
                     .onChange(v => {
                         this.plugin.settings.iconPlacement = v as DaybleSettings['iconPlacement'];
                         void this.plugin.saveSettings().then(async () => {
@@ -1203,8 +1806,24 @@ export default class DaybleSettingTab extends PluginSettingTab {
             });
 
         addSliderWithReset(
+            'Event icon size',
+            'Event icon size (8-32px).',
+            [8, 32, 1],
+            this.plugin.settings.eventIconSize ?? DEFAULT_SETTINGS.eventIconSize,
+            DEFAULT_SETTINGS.eventIconSize,
+            v => {
+                this.plugin.settings.eventIconSize = v;
+                void this.plugin.saveSettings().then(async () => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
+
+        addSliderWithReset(
             'Icon gap',
-            'Controls the space between the event icon and its text (0-24px)',
+            'Icon-to-text spacing (0-24px).',
             [0, 24, 1],
             this.plugin.settings.eventIconGap ?? DEFAULT_SETTINGS.eventIconGap,
             DEFAULT_SETTINGS.eventIconGap,
@@ -1222,7 +1841,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         addSliderWithReset(
             'Day number opacity',
-            'Controls the opacity of day numbers in the calendar (0-1)',
+            'Day number opacity (0-1).',
             [0.1, 1, 0.05],
             this.plugin.settings.dayNumberOpacity ?? DEFAULT_SETTINGS.dayNumberOpacity,
             DEFAULT_SETTINGS.dayNumberOpacity,
@@ -1232,11 +1851,11 @@ export default class DaybleSettingTab extends PluginSettingTab {
             }
         );
 
-        new Setting(containerEl).setName('Title & Description').setHeading();
+        new Setting(containerEl).setName('Title & description').setHeading();
 
         new Setting(containerEl)
             .setName('Event title alignment')
-            .setDesc('Alignment of event titles. Center-left centres short text and left-aligns long text.')
+            .setDesc('Alignment of event titles.')
             .addDropdown(d => {
                 d.addOption('left', 'Left')
                     .addOption('center', 'Center')
@@ -1254,7 +1873,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
             });
         new Setting(containerEl)
             .setName('Event description alignment')
-            .setDesc('Alignment of event descriptions. Center-left centres short text and left-aligns long text.')
+            .setDesc('Alignment of event descriptions.')
             .addDropdown(d => {
                 d.addOption('left', 'Left')
                     .addOption('center', 'Center')
@@ -1273,7 +1892,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         addSliderWithReset(
             'Event title font size',
-            'Font size of event titles (in em)',
+            'Title font size in em.',
             [0.4, 2, 0.05],
             this.plugin.settings.eventTitleFontSize ?? DEFAULT_SETTINGS.eventTitleFontSize,
             DEFAULT_SETTINGS.eventTitleFontSize,
@@ -1289,7 +1908,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         addSliderWithReset(
             'Event description font size',
-            'Font size of event descriptions (in em)',
+            'Description font size in em.',
             [0.4, 2, 0.05],
             this.plugin.settings.eventDescFontSize ?? DEFAULT_SETTINGS.eventDescFontSize,
             DEFAULT_SETTINGS.eventDescFontSize,
@@ -1303,11 +1922,11 @@ export default class DaybleSettingTab extends PluginSettingTab {
             }
         );
 
-        new Setting(containerEl).setName('Radius and Shape').setHeading();
+        new Setting(containerEl).setName('Radius and shape').setHeading();
 
         addSliderWithReset(
             'Event border radius',
-            'Controls event corner roundness (px)',
+            'Event corner radius in px.',
             [0, 24, 1],
             this.plugin.settings.eventBorderRadius ?? DEFAULT_SETTINGS.eventBorderRadius,
             DEFAULT_SETTINGS.eventBorderRadius,
@@ -1323,7 +1942,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Event shape')
-            .setDesc('Corner shape of events; radius above sets the depth.')
+            .setDesc('Corner shape of events.')
             .addDropdown(d => {
                 d.addOption('square', 'Sharp')
                     .addOption('round', 'Round')
@@ -1340,7 +1959,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         addSliderWithReset(
             'Day cell radius',
-            'Controls day cell corner roundness (px)',
+            'Day cell corner radius in px.',
             [0, 24, 1],
             this.plugin.settings.dayCellRadius ?? DEFAULT_SETTINGS.dayCellRadius,
             DEFAULT_SETTINGS.dayCellRadius,
@@ -1355,7 +1974,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Day cell shape')
-            .setDesc('Corner shape of day cells; radius above sets the depth.')
+            .setDesc('Corner shape of day cells.')
             .addDropdown(d => {
                 d.addOption('square', 'Sharp')
                     .addOption('round', 'Round')
@@ -1370,11 +1989,11 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     });
             });
 
-        new Setting(containerEl).setName('Size & Spacing').setHeading();
+        new Setting(containerEl).setName('Size & spacing').setHeading();
 
         addSliderWithReset(
             'Event vertical padding',
-            'Controls vertical space inside events (0-12px)',
+            'Vertical padding inside events.',
             [0, 12, 1],
             this.plugin.settings.eventVerticalPadding ?? DEFAULT_SETTINGS.eventVerticalPadding,
             DEFAULT_SETTINGS.eventVerticalPadding,
@@ -1390,7 +2009,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         addSliderWithReset(
             'Event horizontal padding',
-            'Controls horizontal space inside events (0-24px)',
+            'Horizontal padding inside events.',
             [0, 24, 1],
             this.plugin.settings.eventHorizontalPadding ?? DEFAULT_SETTINGS.eventHorizontalPadding,
             DEFAULT_SETTINGS.eventHorizontalPadding,
@@ -1406,7 +2025,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Max day cell height (px)')
-            .setDesc('If set, day cells cap at this height and events scroll vertically')
+            .setDesc('Cap day cell height; events scroll inside.')
             .addText(t => {
                 t.setPlaceholder('0 (disabled)');
                 t.setValue(String(this.plugin.settings.dayCellMaxHeight ?? 0));
@@ -1424,7 +2043,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Day cell min width (px)')
-            .setDesc('If set, day cells will not shrink below this width (useful for horizontal scrolling). 0 to disable.')
+            .setDesc('Minimum day cell width; 0 disables.')
             .addText(t => {
                 t.setPlaceholder('0 (disabled)');
                 t.setValue(String(this.plugin.settings.dayCellMinWidth ?? 0));
@@ -1440,11 +2059,11 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 (t.inputEl).min = '0';
             });
 
-        new Setting(containerEl).setName('Completed Events').setHeading();
+        new Setting(containerEl).setName('Completed events').setHeading();
 
         new Setting(containerEl)
             .setName('Completed event display')
-            .setDesc('How completed events appear. When set to hide, the show/hide completed events command toggles them without changing this setting.')
+            .setDesc('How completed events appear.')
             .addDropdown(d => {
                 d.addOption('none', 'No change')
                     .addOption('strikethrough', 'Strikethrough')
@@ -1463,7 +2082,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         addSliderWithReset(
             'Completed Events Opacity',
-            'Set the opacity for completed events. Set to 1.0 to disable dimming.',
+            'Opacity of completed events.',
             [0.1, 1, 0.05],
             typeof this.plugin.settings.completeOpacity === 'number' ? this.plugin.settings.completeOpacity : DEFAULT_SETTINGS.completeOpacity,
             DEFAULT_SETTINGS.completeOpacity,
@@ -1530,7 +2149,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName(`Only animate today's events`)
-            .setDesc('Stop animation for all events except today')
+            .setDesc('Only animate events for today.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.onlyAnimateToday ?? false)
                     .onChange(v => {
@@ -1542,11 +2161,11 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     });
             });
 
-        new Setting(containerEl).setName('Past Dates').setHeading();
+        new Setting(containerEl).setName('Past dates').setHeading();
 
         new Setting(containerEl)
             .setName('Past date behavior')
-            .setDesc('Control how past dates appear in the calendar.')
+            .setDesc('How past dates appear.')
             .addDropdown(d => {
                 d.addOption('none', 'No special behavior')
                     .addOption('hide-events', 'Hide events')
@@ -1562,7 +2181,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Apply to')
-            .setDesc('Which views should past date behavior apply to.')
+            .setDesc('Views where past styling applies.')
             .addDropdown(d => {
                 d.addOption('months', 'Month view only')
                     .addOption('weeks', 'Week view only')
@@ -1578,7 +2197,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         addSliderWithReset(
             'Past Events Opacity',
-            'Set the opacity for past events and day numbers. Set to 1.0 to disable dimming.',
+            'Opacity of past events and dates.',
             [0.1, 1, 0.05],
             typeof this.plugin.settings.dimPastEvents === 'number' ? this.plugin.settings.dimPastEvents : DEFAULT_SETTINGS.dimPastEvents,
             DEFAULT_SETTINGS.dimPastEvents,
@@ -1590,23 +2209,295 @@ export default class DaybleSettingTab extends PluginSettingTab {
             }
         );
 
+        const resetViewOverrides = (scope: 'day' | 'week' | 'agenda' | 'all') => {
+            const s = this.plugin.settings;
+            if (scope === 'day' || scope === 'all') {
+                s.dayIconPlacement = 'inherit';
+                s.dayTitleAlign = 'inherit';
+                s.dayDescAlign = 'inherit';
+                s.dayIconGap = undefined;
+                s.dayIconSize = undefined;
+                s.dayBorderRadius = undefined;
+                s.dayShape = undefined;
+            }
+            if (scope === 'week' || scope === 'all') {
+                s.weekIconPlacement = 'inherit';
+                s.weekTitleAlign = 'inherit';
+                s.weekDescAlign = 'inherit';
+                s.weekIconGap = undefined;
+                s.weekIconSize = undefined;
+                s.weekBorderRadius = undefined;
+                s.weekShape = undefined;
+            }
+            if (scope === 'agenda' || scope === 'all') {
+                s.agendaIconPlacement = 'inherit';
+                s.agendaTitleAlign = 'inherit';
+                s.agendaDescAlign = 'inherit';
+                s.agendaIconGap = undefined;
+                s.agendaIconSize = undefined;
+                s.agendaBorderRadius = undefined;
+                s.agendaShape = undefined;
+            }
+            void this.plugin.saveSettings().then(async () => {
+                const view = this.plugin.getCalendarView();
+                await view?.render();
+                this.display();
+            });
+        };
+
+        const addOverrideDropdown = (
+            parent: HTMLElement,
+            name: string,
+            desc: string,
+            options: Array<{ value: string; label: string }>,
+            value: string,
+            onChange: (v: string) => void | Promise<void>
+        ) => {
+            new Setting(parent)
+                .setName(name)
+                .setDesc(desc)
+                .addDropdown(d => {
+                    options.forEach(option => { d.addOption(option.value, option.label); });
+                    d.setValue(value).onChange(v => { void onChange(v); });
+                });
+        };
+
+        const createOverrideDetails = (
+            parent: HTMLElement,
+            key: 'styling' | 'day' | 'week' | 'agenda',
+            title: string,
+            description: string,
+            largeTitle: boolean,
+            resetScope: 'day' | 'week' | 'agenda' | 'all'
+        ) => {
+            const details = parent.createEl('details', {
+                cls: key === 'styling' ? 'dayble-styling-overrides' : 'dayble-override-section'
+            });
+            if (this._stylingOverrideOpen[key]) details.open = true;
+            details.addEventListener('toggle', () => {
+                this._stylingOverrideOpen[key] = details.open;
+            });
+            const summary = details.createEl('summary', { cls: 'dayble-override-summary' });
+            const chevron = summary.createSpan({ cls: 'dayble-override-chevron' });
+            setIcon(chevron, 'chevron-right');
+            const textWrap = summary.createDiv({ cls: 'dayble-override-summary-text' });
+            const titleEl = textWrap.createSpan({
+                cls: `dayble-override-title${largeTitle ? ' dayble-styling-overrides-title' : ''}`,
+                text: title
+            });
+            titleEl.setAttribute('role', 'heading');
+            titleEl.setAttribute('aria-level', largeTitle ? '2' : '3');
+            const descEl = textWrap.createSpan({ cls: 'dayble-override-desc', text: description });
+            descEl.setAttribute('title', description);
+            const resetBtn = summary.createEl('button', {
+                cls: 'dayble-override-reset clickable-icon',
+                attr: {
+                    type: 'button',
+                    'aria-label': `Reset ${title} to global defaults`,
+                    title: `Reset ${title} to global defaults`
+                }
+            });
+            setIcon(resetBtn, 'rotate-ccw');
+            resetBtn.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                resetViewOverrides(resetScope);
+            };
+            return details;
+        };
+
+        const stylingDetails = createOverrideDetails(
+            containerEl,
+            'styling',
+            'Styling overrides',
+            'Per-view styling; unset options inherit global settings.',
+            true,
+            'all'
+        );
+        const stylingBody = stylingDetails.createDiv({ cls: 'dayble-override-body dayble-styling-overrides-body' });
+
+        const renderViewOverrides = (scope: 'day' | 'week' | 'agenda') => {
+            const s = this.plugin.settings;
+            const isDay = scope === 'day';
+            const isWeek = scope === 'week';
+            const viewName = isDay ? 'Day and 3 Day' : isWeek ? 'Week' : 'Agenda';
+            const section = createOverrideDetails(
+                stylingBody,
+                scope,
+                isDay ? 'Day styling' : isWeek ? 'Week styling' : 'Agenda styling',
+                isDay
+                    ? 'Overrides for events in Day and 3 Day views.'
+                    : isWeek
+                        ? 'Overrides for events in Week view.'
+                        : 'Overrides for events in the Agenda view.',
+                false,
+                scope
+            );
+            const body = section.createDiv({ cls: 'dayble-override-body' });
+            const commit = (apply: () => void) => {
+                apply();
+                void this.plugin.saveSettings().then(async () => {
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            };
+            addOverrideDropdown(
+                body,
+                'Icon placement',
+                `Event icon position for ${viewName} views.`,
+                ICON_PLACEMENT_OVERRIDE_OPTIONS,
+                (isDay ? s.dayIconPlacement : isWeek ? s.weekIconPlacement : s.agendaIconPlacement) ?? 'inherit',
+                v => commit(() => {
+                    if (isDay) s.dayIconPlacement = v as DaybleSettings['dayIconPlacement'];
+                    else if (isWeek) s.weekIconPlacement = v as DaybleSettings['weekIconPlacement'];
+                    else s.agendaIconPlacement = v as DaybleSettings['agendaIconPlacement'];
+                })
+            );
+            addSliderWithInherit(
+                body,
+                'Icon gap',
+                'Icon-to-text spacing.',
+                [0, 24, 1],
+                isDay ? s.dayIconGap : isWeek ? s.weekIconGap : s.agendaIconGap,
+                s.eventIconGap ?? DEFAULT_SETTINGS.eventIconGap,
+                v => commit(() => {
+                    if (isDay) s.dayIconGap = v;
+                    else if (isWeek) s.weekIconGap = v;
+                    else s.agendaIconGap = v;
+                })
+            );
+            addSliderWithInherit(
+                body,
+                'Icon size',
+                `Icon size for ${viewName} views.`,
+                [8, 32, 1],
+                isDay ? s.dayIconSize : isWeek ? s.weekIconSize : s.agendaIconSize,
+                s.eventIconSize ?? DEFAULT_SETTINGS.eventIconSize,
+                v => commit(() => {
+                    if (isDay) s.dayIconSize = v;
+                    else if (isWeek) s.weekIconSize = v;
+                    else s.agendaIconSize = v;
+                })
+            );
+            addOverrideDropdown(
+                body,
+                'Title alignment',
+                'Title alignment.',
+                ALIGN_OVERRIDE_OPTIONS,
+                (isDay ? s.dayTitleAlign : isWeek ? s.weekTitleAlign : s.agendaTitleAlign) ?? 'inherit',
+                v => commit(() => {
+                    if (isDay) s.dayTitleAlign = v as DaybleSettings['dayTitleAlign'];
+                    else if (isWeek) s.weekTitleAlign = v as DaybleSettings['weekTitleAlign'];
+                    else s.agendaTitleAlign = v as DaybleSettings['agendaTitleAlign'];
+                })
+            );
+            addOverrideDropdown(
+                body,
+                'Description alignment',
+                'Description alignment.',
+                ALIGN_OVERRIDE_OPTIONS,
+                (isDay ? s.dayDescAlign : isWeek ? s.weekDescAlign : s.agendaDescAlign) ?? 'inherit',
+                v => commit(() => {
+                    if (isDay) s.dayDescAlign = v as DaybleSettings['dayDescAlign'];
+                    else if (isWeek) s.weekDescAlign = v as DaybleSettings['weekDescAlign'];
+                    else s.agendaDescAlign = v as DaybleSettings['agendaDescAlign'];
+                })
+            );
+            addSliderWithInherit(
+                body,
+                'Border radius',
+                `Event corner radius for ${viewName} views.`,
+                [0, 24, 1],
+                isDay ? s.dayBorderRadius : isWeek ? s.weekBorderRadius : s.agendaBorderRadius,
+                s.eventBorderRadius ?? DEFAULT_SETTINGS.eventBorderRadius,
+                v => commit(() => {
+                    if (isDay) s.dayBorderRadius = v;
+                    else if (isWeek) s.weekBorderRadius = v;
+                    else s.agendaBorderRadius = v;
+                })
+            );
+            addOverrideDropdown(
+                body,
+                'Shape',
+                `Event corner shape for ${viewName} views.`,
+                SHAPE_OVERRIDE_OPTIONS,
+                (isDay ? s.dayShape : isWeek ? s.weekShape : s.agendaShape) ?? 'inherit',
+                v => commit(() => {
+                    const shape = v === 'inherit' ? undefined : v as NonNullable<DaybleSettings['dayShape']>;
+                    if (isDay) s.dayShape = shape;
+                    else if (isWeek) s.weekShape = shape;
+                    else s.agendaShape = shape;
+                })
+            );
+        };
+
+        renderViewOverrides('day');
+        renderViewOverrides('week');
+        renderViewOverrides('agenda');
+
+        // Make the remaining Appearance groups collapsible and folded by default.
+        const wrapAppearanceSection = (headingName: string, key: string) => {
+            const heading = Array.from(containerEl.children).find((el) =>
+                el.classList.contains('setting-item')
+                && el.classList.contains('setting-item-heading')
+                && el.querySelector('.setting-item-name')?.textContent === headingName
+            ) as HTMLElement | undefined;
+            if (!heading) return;
+            const details = containerEl.createEl('details', {
+                cls: `dayble-override-section dayble-appearance-section${key === 'background-border' ? ' dayble-first-appearance-section' : ''}`
+            });
+            containerEl.insertBefore(details, heading);
+            if (this._appearanceSectionOpen[key] ?? false) details.open = true;
+            details.addEventListener('toggle', () => {
+                this._appearanceSectionOpen[key] = details.open;
+            });
+            const summary = details.createEl('summary', { cls: 'dayble-override-summary' });
+            const chevron = summary.createSpan({ cls: 'dayble-override-chevron' });
+            setIcon(chevron, 'chevron-right');
+            const textWrap = summary.createDiv({ cls: 'dayble-override-summary-text' });
+            const titleEl = textWrap.createSpan({ cls: 'dayble-override-title', text: headingName });
+            titleEl.setAttribute('role', 'heading');
+            titleEl.setAttribute('aria-level', '3');
+            heading.remove();
+            const body = details.createDiv({ cls: 'dayble-override-body dayble-appearance-section-body' });
+            while (details.nextElementSibling) {
+                const next = details.nextElementSibling as HTMLElement;
+                if (
+                    next.classList.contains('setting-item-heading')
+                    || next.classList.contains('dayble-styling-overrides')
+                    || next.classList.contains('dayble-appearance-section')
+                ) {
+                    break;
+                }
+                body.appendChild(next);
+            }
+        };
+        wrapAppearanceSection('Background & border', 'background-border');
+        wrapAppearanceSection('Icon', 'icon');
+        wrapAppearanceSection('Date', 'date');
+        wrapAppearanceSection('Title & description', 'title-description');
+        wrapAppearanceSection('Radius and shape', 'radius-shape');
+        wrapAppearanceSection('Size & spacing', 'size-spacing');
+        wrapAppearanceSection('Completed events', 'completed-events');
+        wrapAppearanceSection('Past dates', 'past-dates');
+
         } // end appearance tab
 
         if (this._activeTab === 'event-styles') {
 
         // Color Swatches - opens modal
         new Setting(containerEl)
-            .setName('Color Swatches')
-            .setDesc('Add, edit and preview your color swatches.')
+            .setName('Color swatches')
+            .setDesc('Add, edit, and preview color swatches.')
             .addButton(b => {
-                b.setButtonText('Edit Swatches')
+                b.setButtonText('Edit swatches')
                     .setCta()
                     .onClick(() => {
                         new ColorSwatchesModal(this.app, this.plugin).open();
                     });
             });
 
-        const stylesHeading = new Setting(containerEl).setName('Event styles').setDesc('Manage event styling, triggers, and states in a unified view.').setHeading();
+        const stylesHeading = new Setting(containerEl).setName('Event styles').setDesc('Manage styles, triggers, and states.').setHeading();
         stylesHeading.settingEl.addClass('dayble-event-styles-heading');
         const stylesWrap = containerEl.createDiv();
         const renderStyles = () => {
@@ -1649,7 +2540,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
                     if (navigator.vibrate) navigator.vibrate(50);
 
-                    const ghost = document.body.createDiv({ cls: 'drag-reorder-ghost' });
+                    const doc = wrap.ownerDocument;
+                    const ghost = doc.body.createDiv({ cls: 'drag-reorder-ghost' });
                     const clone = wrap.cloneNode(true) as HTMLElement;
 
                     const originalInputs = wrap.querySelectorAll('input, select');
@@ -1684,7 +2576,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
                             'top': `${currentY - offsetY}px`
                         });
 
-                        const target = document.elementFromPoint(currentX, currentY);
+                        const target = doc.elementFromPoint(currentX, currentY);
                         const targetRow = target ? target.closest('.dayble-settings-style-row') : null;
 
                         if (targetRow && targetRow !== wrap && targetRow.parentNode === stylesWrap) {
@@ -1699,8 +2591,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     };
 
                     const endDrag = async () => {
-                        document.removeEventListener('mousemove', onMouseMove);
-                        document.removeEventListener('mouseup', onMouseUp);
+                        doc.removeEventListener('mousemove', onMouseMove);
+                        doc.removeEventListener('mouseup', onMouseUp);
                         ghost.remove();
                         wrap.classList.remove('drag-ghost-hidden');
 
@@ -1724,8 +2616,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     const onMouseMove = (moveEvent: MouseEvent) => { moveEvent.preventDefault(); moveGhost(moveEvent.clientX, moveEvent.clientY); };
                     const onMouseUp = () => { void endDrag(); };
 
-                    document.addEventListener('mousemove', onMouseMove);
-                    document.addEventListener('mouseup', onMouseUp);
+                    doc.addEventListener('mousemove', onMouseMove);
+                    doc.addEventListener('mouseup', onMouseUp);
 
                     return { moveGhost, endDrag };
                 };
@@ -1890,7 +2782,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
         new Setting(containerEl).setName('Data management').setHeading();
         new Setting(containerEl)
             .setName('Export data')
-            .setDesc('Export all settings and calendar events to a JSON file.')
+            .setDesc('Export settings and events as JSON.')
             .addButton(b => {
                 b.setButtonText('Export data')
                  .onClick(async () => {
@@ -1945,11 +2837,10 @@ export default class DaybleSettingTab extends PluginSettingTab {
             });
         new Setting(containerEl)
             .setName('Import data')
-            .setDesc('Import settings and calendar events from a previously exported JSON file.')
+            .setDesc('Import settings and events from JSON.')
             .addButton(b => {
                 b.setButtonText('Import data')
                  .onClick(() => {
-                    console.log('[Dayble] Import button clicked');
                     setTimeout(() => {
                         const input = document.createElement('input');
                         input.type = 'file';
@@ -1960,11 +2851,9 @@ export default class DaybleSettingTab extends PluginSettingTab {
                             const file = input.files?.[0];
                             document.body.removeChild(input);
                             if (!file) {
-                                console.log('[Dayble] Import: no file selected');
                                 return;
                             }
-                            console.log('[Dayble] Import: file selected:', file.name);
-                            (async () => {
+                            void (async () => {
                                 try {
                                     const text = await file.text();
                                     const obj = JSON.parse(text);
@@ -2000,7 +2889,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Reset all plugin settings')
-            .setDesc('Reset all Dayble Calendar settings back to their default values. Events are not affected.')
+            .setDesc('Reset plugin settings to defaults.')
             .addButton(b => {
                 b.setButtonText('Reset settings')
                     .setWarning()
@@ -2021,7 +2910,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Delete all events')
-            .setDesc('Permanently delete all calendar event files from your vault. This cannot be undone.')
+            .setDesc('Permanently delete all event files.')
             .addButton(b => {
                 b.setButtonText('Delete events')
                     .setWarning()

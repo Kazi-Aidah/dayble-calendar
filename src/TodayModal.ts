@@ -1,22 +1,8 @@
 import { App, Modal, setTooltip, moment } from 'obsidian';
-import type DaybleCalendarPlugin from './plugin';
 import type DaybleCalendarView from './CalendarView';
 import type { DaybleEvent } from './types';
 import { timeToMinutes } from './constants';
-import { baseIdOf, resolveNoteFile } from './utils';
-
-declare const globalThis: { activeWindow?: Window };
-
-function activeSetInterval(callback: () => void, delay: number): number | undefined {
-    const targetWindow = globalThis.activeWindow ?? window;
-    return targetWindow.setInterval(callback, delay);
-}
-
-function activeClearInterval(id: number | undefined): void {
-    if (id === undefined) return;
-    const targetWindow = globalThis.activeWindow ?? window;
-    targetWindow.clearInterval(id);
-}
+import { activeSetInterval, activeClearInterval, baseIdOf, diffDaysBetween, resolveNoteFile } from './utils';
 
 export default class TodayModal extends Modal {
     date: string | string[];
@@ -125,7 +111,7 @@ export default class TodayModal extends Modal {
                 const headerDay = header.createDiv({ cls: 'dayble-3day-header-day', text: label });
                 headerDay.setCssProps({ cursor: 'pointer' });
                 headerDay.onclick = () => {
-                    this.view?.openEventModal(undefined, dStr, dStr, undefined, undefined, undefined, true);
+                    void this.view?.openEventModal(undefined, dStr, dStr, undefined, undefined, undefined, true);
                 };
             });
 
@@ -137,7 +123,7 @@ export default class TodayModal extends Modal {
                 dayCol.setAttr('data-date', dStr);
                 dayCol.onclick = (e) => {
                     if ((e.target as HTMLElement).closest('.dayble-event')) return;
-                    this.view?.openEventModal(undefined, dStr, undefined, undefined, undefined, undefined, true);
+                    void this.view?.openEventModal(undefined, dStr, undefined, undefined, undefined, undefined, true);
                 };
 
                 dayCol.ondragover = (e) => {
@@ -190,8 +176,8 @@ export default class TodayModal extends Modal {
                     if (!isToday) return false;
                     return !e.time;
                 }).sort((a: DaybleEvent, b: DaybleEvent) => {
-                    const ad = a.startDate && a.endDate ? (new Date(a.endDate).getTime() - new Date(a.startDate).getTime()) : 0;
-                    const bd = b.startDate && b.endDate ? (new Date(b.endDate).getTime() - new Date(b.startDate).getTime()) : 0;
+                    const ad = a.startDate && a.endDate ? diffDaysBetween(a.endDate, a.startDate) : 0;
+                    const bd = b.startDate && b.endDate ? diffDaysBetween(b.endDate, b.startDate) : 0;
                     if (ad !== bd) return bd - ad;
                     return (a.title || '').localeCompare(b.title || '');
                 });
@@ -199,10 +185,10 @@ export default class TodayModal extends Modal {
                 maxAllDayEvents = Math.max(maxAllDayEvents, dayEvents.length);
 
                 dayEvents.forEach((ev: DaybleEvent) => {
-                    const item = this.view?.createEventItem(ev, false, false, true) || document.createElement('div');
+                    const item = this.view?.createEventItem(ev, false, false, true, false, true) || document.createElement('div');
                     item.addClass('dayble-all-day-event-item');
                     item.setCssProps({ 'width': '100%', 'cursor': 'pointer', 'overflow': 'hidden' });
-                    item.onclick = (e: MouseEvent) => { e.stopPropagation(); this.view?.openEventModal(ev.id, ev.date || ev.startDate, ev.endDate); };
+                    item.onclick = (e: MouseEvent) => { e.stopPropagation(); void this.view?.openEventModal(ev.id, ev.date || ev.startDate, ev.endDate); };
 
                     item.ondragstart = (e: DragEvent) => {
                         const dt = e.dataTransfer;
@@ -228,9 +214,38 @@ export default class TodayModal extends Modal {
                     if (!this.view?.plugin?.settings?.disableTouchSupport) {
                         let allDayTouchTimer: ReturnType<typeof setTimeout> | null = null;
                         let allDayTouchDragging = false;
+                        let allDayTouchStartX = 0;
+                        let allDayTouchStartY = 0;
+                        const clearAllDayTouchTimer = () => {
+                            if (allDayTouchTimer !== null) {
+                                clearTimeout(allDayTouchTimer);
+                                allDayTouchTimer = null;
+                            }
+                        };
+                        const clearAllDayDropTargets = () => {
+                            this.contentEl.querySelectorAll('.dayble-3day-all-day-day.drop-target').forEach(el => el.removeClass('drop-target'));
+                        };
+                        const resetAllDayTouchDrag = () => {
+                            clearAllDayTouchTimer();
+                            if (allDayTouchDragging) {
+                                allDayTouchDragging = false;
+                                item.removeClass('dragging');
+                                this.dragId = undefined;
+                                this.dragDuration = undefined;
+                                this.dragEl = undefined;
+                                clearAllDayDropTargets();
+                            }
+                        };
                         item.addEventListener('touchstart', (e: TouchEvent) => {
+                            if (e.touches.length !== 1) return;
+                            const t = e.touches[0];
+                            if (!t) return;
+                            clearAllDayTouchTimer();
                             allDayTouchDragging = false;
+                            allDayTouchStartX = t.clientX;
+                            allDayTouchStartY = t.clientY;
                             allDayTouchTimer = setTimeout(() => {
+                                allDayTouchTimer = null;
                                 allDayTouchDragging = true;
                                 if (navigator.vibrate) navigator.vibrate(50);
                                 this.dragId = ev.id;
@@ -239,21 +254,34 @@ export default class TodayModal extends Modal {
                                 item.addClass('dragging');
                             }, 300);
                         }, { passive: true });
-                        item.addEventListener('touchmove', () => {
-                            if (allDayTouchTimer) { clearTimeout(allDayTouchTimer); allDayTouchTimer = null; }
-                        }, { passive: true });
+                        item.addEventListener('touchmove', (e: TouchEvent) => {
+                            const t = e.touches[0];
+                            if (!t) return;
+                            if (!allDayTouchDragging) {
+                                if (allDayTouchTimer !== null && Math.hypot(t.clientX - allDayTouchStartX, t.clientY - allDayTouchStartY) > 8) {
+                                    clearAllDayTouchTimer();
+                                }
+                                return;
+                            }
+                            e.preventDefault();
+                            const target = item.ownerDocument.elementFromPoint(t.clientX, t.clientY);
+                            const dayColEl = target?.closest<HTMLElement>('.dayble-3day-all-day-day');
+                            clearAllDayDropTargets();
+                            if (dayColEl) dayColEl.addClass('drop-target');
+                        }, { passive: false });
                         item.addEventListener('touchend', (e: TouchEvent) => {
-                            if (allDayTouchTimer) { clearTimeout(allDayTouchTimer); allDayTouchTimer = null; }
+                            clearAllDayTouchTimer();
                             if (!allDayTouchDragging || !this.dragId) return;
                             e.preventDefault();
                             allDayTouchDragging = false;
                             item.removeClass('dragging');
                             const t = e.changedTouches[0];
                             if (!t) { this.dragId = undefined; this.dragDuration = undefined; this.dragEl = undefined; return; }
-                            const target = document.elementFromPoint(t.clientX, t.clientY);
+                            const target = item.ownerDocument.elementFromPoint(t.clientX, t.clientY);
                             const dayColEl = target?.closest<HTMLElement>('.dayble-3day-all-day-day');
                             const savedId = this.dragId;
                             this.dragId = undefined; this.dragDuration = undefined; this.dragEl = undefined;
+                            clearAllDayDropTargets();
                             if (!dayColEl) return;
                             const dropDate = dayColEl.dataset.date;
                             if (!dropDate) return;
@@ -271,6 +299,7 @@ export default class TodayModal extends Modal {
                                 } catch { /* intentional */ }
                             })();
                         }, { passive: false });
+                        item.addEventListener('touchcancel', () => { resetAllDayTouchDrag(); }, { passive: true });
                     }
 
                     dayCol.appendChild(item);
@@ -342,8 +371,8 @@ export default class TodayModal extends Modal {
                 if (!isToday) return false;
                 return !e.time;
             }).sort((a: DaybleEvent, b: DaybleEvent) => {
-                const ad = a.startDate && a.endDate ? (new Date(a.endDate).getTime() - new Date(a.startDate).getTime()) : 0;
-                const bd = b.startDate && b.endDate ? (new Date(b.endDate).getTime() - new Date(b.startDate).getTime()) : 0;
+                const ad = a.startDate && a.endDate ? diffDaysBetween(a.endDate, a.startDate) : 0;
+                const bd = b.startDate && b.endDate ? diffDaysBetween(b.endDate, b.startDate) : 0;
                 if (ad !== bd) return bd - ad;
                 return (a.title || '').localeCompare(b.title || '');
             });
@@ -353,7 +382,7 @@ export default class TodayModal extends Modal {
                 allDaySectionSingle.setAttr('data-date', primaryDate);
                 allDaySectionSingle.onclick = (e) => {
                     if ((e.target as HTMLElement).closest('.dayble-event')) return;
-                    this.view?.openEventModal(undefined, primaryDate, undefined, undefined, undefined, undefined, true);
+                    void this.view?.openEventModal(undefined, primaryDate, undefined, undefined, undefined, undefined, true);
                 };
 
                 allDaySectionSingle.ondragover = (e) => {
@@ -396,10 +425,10 @@ export default class TodayModal extends Modal {
                     'flex-shrink': '0'
                 });
                 allDayEvents.forEach((ev: DaybleEvent) => {
-                    const item = this.view?.createEventItem(ev, false, false, true) || document.createElement('div');
+                    const item = this.view?.createEventItem(ev, false, false, true, false, true) || document.createElement('div');
                     item.addClass('dayble-all-day-event-item');
                     item.setCssProps({ 'flex': '1 1 calc(50% - 4px)', 'min-width': '120px', 'cursor': 'pointer', 'overflow': 'hidden' });
-                    item.onclick = (e: MouseEvent) => { e.stopPropagation(); this.view?.openEventModal(ev.id, ev.date || ev.startDate, ev.endDate); };
+                    item.onclick = (e: MouseEvent) => { e.stopPropagation(); void this.view?.openEventModal(ev.id, ev.date || ev.startDate, ev.endDate); };
 
                     item.ondragstart = (e: DragEvent) => {
                         const dt = e.dataTransfer;
@@ -424,9 +453,24 @@ export default class TodayModal extends Modal {
                     if (!this.view?.plugin?.settings?.disableTouchSupport) {
                         let singleAllDayTouchTimer: ReturnType<typeof setTimeout> | null = null;
                         let singleAllDayTouchDragging = false;
-                        item.addEventListener('touchstart', () => {
+                        let singleAllDayTouchStartX = 0;
+                        let singleAllDayTouchStartY = 0;
+                        const clearSingleAllDayTouchTimer = () => {
+                            if (singleAllDayTouchTimer !== null) {
+                                clearTimeout(singleAllDayTouchTimer);
+                                singleAllDayTouchTimer = null;
+                            }
+                        };
+                        item.addEventListener('touchstart', (e: TouchEvent) => {
+                            if (e.touches.length !== 1) return;
+                            const t = e.touches[0];
+                            if (!t) return;
+                            clearSingleAllDayTouchTimer();
                             singleAllDayTouchDragging = false;
+                            singleAllDayTouchStartX = t.clientX;
+                            singleAllDayTouchStartY = t.clientY;
                             singleAllDayTouchTimer = setTimeout(() => {
+                                singleAllDayTouchTimer = null;
                                 singleAllDayTouchDragging = true;
                                 if (navigator.vibrate) navigator.vibrate(50);
                                 this.dragId = ev.id;
@@ -435,11 +479,19 @@ export default class TodayModal extends Modal {
                                 item.addClass('dragging');
                             }, 300);
                         }, { passive: true });
-                        item.addEventListener('touchmove', () => {
-                            if (singleAllDayTouchTimer) { clearTimeout(singleAllDayTouchTimer); singleAllDayTouchTimer = null; }
-                        }, { passive: true });
+                        item.addEventListener('touchmove', (e: TouchEvent) => {
+                            const t = e.touches[0];
+                            if (!t) return;
+                            if (!singleAllDayTouchDragging) {
+                                if (singleAllDayTouchTimer !== null && Math.hypot(t.clientX - singleAllDayTouchStartX, t.clientY - singleAllDayTouchStartY) > 8) {
+                                    clearSingleAllDayTouchTimer();
+                                }
+                                return;
+                            }
+                            e.preventDefault();
+                        }, { passive: false });
                         item.addEventListener('touchend', (e: TouchEvent) => {
-                            if (singleAllDayTouchTimer) { clearTimeout(singleAllDayTouchTimer); singleAllDayTouchTimer = null; }
+                            clearSingleAllDayTouchTimer();
                             if (!singleAllDayTouchDragging || !this.dragId) return;
                             e.preventDefault();
                             singleAllDayTouchDragging = false;
@@ -461,6 +513,16 @@ export default class TodayModal extends Modal {
                                 } catch { /* intentional */ }
                             })();
                         }, { passive: false });
+                        item.addEventListener('touchcancel', () => {
+                            clearSingleAllDayTouchTimer();
+                            if (singleAllDayTouchDragging) {
+                                singleAllDayTouchDragging = false;
+                                item.removeClass('dragging');
+                                this.dragId = undefined;
+                                this.dragDuration = undefined;
+                                this.dragEl = undefined;
+                            }
+                        }, { passive: true });
                     }
 
                     allDaySectionSingle.appendChild(item);
@@ -518,7 +580,7 @@ export default class TodayModal extends Modal {
             const targetGrid = isAfternoon ? afternoonGrid : morningGrid;
             const targetRect = targetGrid.getBoundingClientRect();
 
-            const cells = Array.from(targetGrid.querySelectorAll('.dayble-focus-cell'));
+            const cells = Array.from(targetGrid.querySelectorAll<HTMLElement>('.dayble-focus-cell'));
             if (cells.length === 0) return null;
 
             const firstCellRect = cells[0].getBoundingClientRect();
@@ -548,7 +610,7 @@ export default class TodayModal extends Modal {
                 const baseIdx = (split && !isMulti && isAfternoon) ? 24 : 0;
                 const localSlot = Math.floor(clampedRelY / pxPer30);
                 slotIdx = baseIdx + localSlot;
-                const rowCells = Array.from(targetGrid.querySelectorAll(`.dayble-focus-cell[data-idx="${slotIdx}"]`));
+                const rowCells = Array.from(targetGrid.querySelectorAll<HTMLElement>(`.dayble-focus-cell[data-idx="${slotIdx}"]`));
                 let chosen: HTMLElement | null = null;
                 for (const rc of rowCells) {
                     const rr = rc.getBoundingClientRect();
@@ -619,7 +681,7 @@ export default class TodayModal extends Modal {
 
                 const renderMirrorSegment = (startN: number, endN: number, type: 'full'|'start'|'end') => {
                     const startSlotIdx = Math.floor(startN / stepsPerRow);
-                    const startCell = gridContainer.querySelector(`.dayble-focus-cell[data-idx="${startSlotIdx}"][data-day="${dIdx}"]`);
+                    const startCell = gridContainer.querySelector<HTMLElement>(`.dayble-focus-cell[data-idx="${startSlotIdx}"][data-day="${dIdx}"]`);
                     if (!startCell) return;
 
                     const gRect = gridContainer.getBoundingClientRect();
@@ -683,7 +745,7 @@ export default class TodayModal extends Modal {
                         }
                     }
 
-                    const firstSeg = selectionMirror.querySelector('.dayble-focus-selection-mirror');
+                    const firstSeg = selectionMirror.querySelector<HTMLElement>('.dayble-focus-selection-mirror');
                     if (firstSeg) {
                         const inner = firstSeg.createDiv({ cls: 'dayble-focus-event-inner' });
                         const h = parseFloat(firstSeg.style.getPropertyValue('--focus-item-height') || '0');
@@ -737,19 +799,76 @@ export default class TodayModal extends Modal {
             sel.active = false;
             void finalizeSelection().then(() => {
                 clearSelection();
-                window.removeEventListener('mouseup', onGlobalMouseUp);
-                window.removeEventListener('touchend', onGlobalTouchEnd);
+                detachGlobalSelectionListeners();
             });
         };
-
-        const onGlobalTouchEnd = () => {
+        const onGlobalTouchEnd = (e: TouchEvent) => {
             if (!sel.active) return;
+            e.preventDefault();
             sel.active = false;
             void finalizeSelection().then(() => {
                 clearSelection();
-                window.removeEventListener('touchend', onGlobalTouchEnd);
-                window.removeEventListener('mouseup', onGlobalMouseUp);
+                detachGlobalSelectionListeners();
             });
+        };
+        const onGlobalTouchCancel = () => {
+            if (!sel.active) return;
+            sel.active = false;
+            clearSelection();
+            detachGlobalSelectionListeners();
+        };
+        const detachGlobalSelectionListeners = () => {
+            window.removeEventListener('mouseup', onGlobalMouseUp);
+            window.removeEventListener('touchend', onGlobalTouchEnd);
+            window.removeEventListener('touchcancel', onGlobalTouchCancel);
+        };
+        const attachGlobalSelectionListeners = () => {
+            detachGlobalSelectionListeners();
+            window.addEventListener('mouseup', onGlobalMouseUp);
+            window.addEventListener('touchend', onGlobalTouchEnd, { passive: false });
+            window.addEventListener('touchcancel', onGlobalTouchCancel);
+        };
+        const bindLongPressSelection = (
+            element: HTMLElement,
+            onActivate: (startX: number, startY: number) => void,
+            ignoreEventTarget: boolean
+        ) => {
+            if (this.view?.plugin?.settings?.disableTouchSupport) return;
+            let timer: ReturnType<typeof setTimeout> | null = null;
+            let startX = 0;
+            let startY = 0;
+            const cleanup = () => {
+                if (timer) { clearTimeout(timer); timer = null; }
+                element.removeClass('dayble-long-press-pending');
+                element.removeEventListener('touchmove', onMove);
+                element.removeEventListener('touchend', onEnd);
+                element.removeEventListener('touchcancel', onCancel);
+            };
+            const onMove = (me: TouchEvent) => {
+                const mt = me.touches[0];
+                if (!mt) return;
+                if (Math.hypot(mt.clientX - startX, mt.clientY - startY) > 8) cleanup();
+            };
+            const onEnd = () => cleanup();
+            const onCancel = () => cleanup();
+            element.addEventListener('touchstart', (e: TouchEvent) => {
+                if (e.touches.length !== 1) return;
+                const t = e.touches[0];
+                if (!t) return;
+                if (ignoreEventTarget && (e.target as HTMLElement).closest('.dayble-focus-event-abs')) return;
+                cleanup();
+                startX = t.clientX;
+                startY = t.clientY;
+                element.addClass('dayble-long-press-pending');
+                timer = setTimeout(() => {
+                    timer = null;
+                    cleanup();
+                    onActivate(startX, startY);
+                }, 400);
+                element.addEventListener('touchmove', onMove, { passive: true });
+                element.addEventListener('touchend', onEnd, { passive: true });
+                element.addEventListener('touchcancel', onCancel, { passive: true });
+            }, { passive: true });
         };
 
         const enable5 = this.view?.plugin?.settings?.enableFiveMinIntervals;
@@ -777,8 +896,7 @@ export default class TodayModal extends Modal {
                 sel.endDayIdx = 0;
                 clearSelection(false);
                 applySelection();
-                window.addEventListener('mouseup', onGlobalMouseUp);
-                window.addEventListener('touchend', onGlobalTouchEnd);
+                attachGlobalSelectionListeners();
             };
             time.onmousemove = (e) => {
                 if (!sel.active) return;
@@ -793,59 +911,21 @@ export default class TodayModal extends Modal {
                 applySelection();
             };
 
-            if (!this.view?.plugin?.settings?.disableTouchSupport) {
-                time.addEventListener('touchstart', (e: TouchEvent) => {
-                    const t = e.touches[0];
-                    if (!t) return;
-                    const startX = t.clientX;
-                    const startY = t.clientY;
-                    let longPressTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-                        longPressTimer = null;
-                        // Long press confirmed — activate selection
-                        sel.active = true;
-                        gridContainer.addClass('dayble-selecting');
-                        time.removeClass('dayble-long-press-pending');
-                        const rect = time.getBoundingClientRect();
-                        const relY = startY - rect.top;
-                        const step = Math.floor(relY / (rect.height / stepsPerRow));
-                        sel.start15 = idx * stepsPerRow + step;
-                        sel.end15 = sel.start15;
-                        sel.startDayIdx = 0;
-                        sel.endDayIdx = 0;
-                        clearSelection(false);
-                        applySelection();
-                        window.addEventListener('touchend', onGlobalTouchEnd);
-                        window.addEventListener('mouseup', onGlobalMouseUp);
-                        if (navigator.vibrate) navigator.vibrate(30);
-                    }, 400);
-                    time.addClass('dayble-long-press-pending');
-
-                    const cancelTimer = () => {
-                        if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
-                        time.removeClass('dayble-long-press-pending');
-                    };
-
-                    const onMove = (me: TouchEvent) => {
-                        const mt = me.touches[0];
-                        if (!mt) return;
-                        const dx = mt.clientX - startX;
-                        const dy = mt.clientY - startY;
-                        if (Math.sqrt(dx * dx + dy * dy) > 8) {
-                            cancelTimer();
-                            time.removeEventListener('touchmove', onMove);
-                            time.removeEventListener('touchend', onEnd);
-                        }
-                    };
-                    const onEnd = () => {
-                        cancelTimer();
-                        time.removeEventListener('touchmove', onMove);
-                        time.removeEventListener('touchend', onEnd);
-                    };
-                    time.addEventListener('touchmove', onMove, { passive: true });
-                    time.addEventListener('touchend', onEnd, { passive: true });
-                }, { passive: true });
-            }
-
+            bindLongPressSelection(time, (startX, startY) => {
+                sel.active = true;
+                gridContainer.addClass('dayble-selecting');
+                const rect = time.getBoundingClientRect();
+                const relY = startY - rect.top;
+                const step = Math.floor(relY / (rect.height / stepsPerRow));
+                sel.start15 = idx * stepsPerRow + step;
+                sel.end15 = sel.start15;
+                sel.startDayIdx = 0;
+                sel.endDayIdx = 0;
+                clearSelection(false);
+                applySelection();
+                attachGlobalSelectionListeners();
+                if (navigator.vibrate) navigator.vibrate(30);
+            }, false);
             dates.forEach((dStr, dIdx) => {
                 const cell = row.createDiv({ cls: 'dayble-focus-cell' });
                 cell.setAttr('data-idx', String(idx));
@@ -864,8 +944,7 @@ export default class TodayModal extends Modal {
                     sel.endDayIdx = info.dayIdx;
                     clearSelection(false);
                     applySelection();
-                    window.addEventListener('mouseup', onGlobalMouseUp);
-                    window.addEventListener('touchend', onGlobalTouchEnd);
+                    attachGlobalSelectionListeners();
                 };
                 cell.onmouseover = (e) => {
                     if (!sel.active) return;
@@ -878,60 +957,21 @@ export default class TodayModal extends Modal {
                     applySelection();
                 };
 
-                if (!this.view?.plugin?.settings?.disableTouchSupport) {
-                    cell.addEventListener('touchstart', (e: TouchEvent) => {
-                        const t = e.touches[0];
-                        if (!t) return;
-                        // Don't start selection if touching an event
-                        if ((e.target as HTMLElement).closest('.dayble-focus-event-abs')) return;
-                        const startX = t.clientX;
-                        const startY = t.clientY;
-                        let longPressTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-                            longPressTimer = null;
-                            const info = getSlotInfo(startX, startY);
-                            if (!info) return;
-                            // Long press confirmed — activate selection
-                            sel.active = true;
-                            gridContainer.addClass('dayble-selecting');
-                            cell.removeClass('dayble-long-press-pending');
-                            const boundaryIdx = 24;
-                            sel.start15 = info.isAfternoon ? (boundaryIdx * stepsPerRow + (info.n % (boundaryIdx * stepsPerRow))) : info.n;
-                            sel.end15 = sel.start15;
-                            sel.startDayIdx = info.dayIdx;
-                            sel.endDayIdx = info.dayIdx;
-                            clearSelection(false);
-                            applySelection();
-                            window.addEventListener('touchend', onGlobalTouchEnd);
-                            window.addEventListener('mouseup', onGlobalMouseUp);
-                            if (navigator.vibrate) navigator.vibrate(30);
-                        }, 400);
-                        cell.addClass('dayble-long-press-pending');
-
-                        const cancelTimer = () => {
-                            if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
-                            cell.removeClass('dayble-long-press-pending');
-                        };
-
-                        const onMove = (me: TouchEvent) => {
-                            const mt = me.touches[0];
-                            if (!mt) return;
-                            const dx = mt.clientX - startX;
-                            const dy = mt.clientY - startY;
-                            if (Math.sqrt(dx * dx + dy * dy) > 8) {
-                                cancelTimer();
-                                cell.removeEventListener('touchmove', onMove);
-                                cell.removeEventListener('touchend', onEnd);
-                            }
-                        };
-                        const onEnd = () => {
-                            cancelTimer();
-                            cell.removeEventListener('touchmove', onMove);
-                            cell.removeEventListener('touchend', onEnd);
-                        };
-                        cell.addEventListener('touchmove', onMove, { passive: true });
-                        cell.addEventListener('touchend', onEnd, { passive: true });
-                    }, { passive: true });
-                }
+                bindLongPressSelection(cell, (startX, startY) => {
+                    const info = getSlotInfo(startX, startY);
+                    if (!info) return;
+                    sel.active = true;
+                    gridContainer.addClass('dayble-selecting');
+                    const boundaryIdx = 24;
+                    sel.start15 = info.isAfternoon ? (boundaryIdx * stepsPerRow + (info.n % (boundaryIdx * stepsPerRow))) : info.n;
+                    sel.end15 = sel.start15;
+                    sel.startDayIdx = info.dayIdx;
+                    sel.endDayIdx = info.dayIdx;
+                    clearSelection(false);
+                    applySelection();
+                    attachGlobalSelectionListeners();
+                    if (navigator.vibrate) navigator.vibrate(30);
+                }, true);
             });
         });
         scroller.onmouseleave = () => { if (sel.active) { sel.active = false; clearSelection(); } };
@@ -1007,7 +1047,7 @@ export default class TodayModal extends Modal {
             scroller.scrollTop = this.lastScrollTop;
         }
         const quarter = gridContainer.createDiv({ cls: 'dayble-quarter-lines' });
-        const cells = Array.from(gridContainer.querySelectorAll('.dayble-focus-cell'));
+        const cells = Array.from(gridContainer.querySelectorAll<HTMLElement>('.dayble-focus-cell'));
         if (cells.length > 0) {
             const gRect = gridContainer.getBoundingClientRect();
             const rowHeight = cells[0].offsetHeight || 60;
@@ -1016,8 +1056,11 @@ export default class TodayModal extends Modal {
             const grids = split && !isMulti ? [morningGrid, afternoonGrid] : [morningGrid];
             grids.forEach(grid => {
                 const gridRect = grid.getBoundingClientRect();
-                const numSlots = slots.length;
-                const intervals = numSlots * stepsPerRow;
+                // In split view each grid holds only its own half of the day; using the
+                // full slot count here made the afternoon lines extend a whole day below
+                // the grid and inflated the scroller with empty space.
+                const gridSlots = grid.querySelectorAll('.dayble-focus-row').length;
+                const intervals = gridSlots * stepsPerRow;
                 for (let i = 1; i < intervals; i++) {
                     const line = quarter.createDiv({ cls: 'dayble-quarter-line' });
                     line.setCssProps({
@@ -1199,7 +1242,7 @@ export default class TodayModal extends Modal {
         const toIdx = (h: number, m: number) => (h * 2) + (m >= 30 ? 1 : 0);
         const slotIdx = toIdx(hh, mm);
 
-        const cell = gridContainer.querySelector(`.dayble-focus-cell[data-idx="${slotIdx}"][data-day="${dayIdx}"]`);
+        const cell = gridContainer.querySelector<HTMLElement>(`.dayble-focus-cell[data-idx="${slotIdx}"][data-day="${dayIdx}"]`);
         if (!cell) return;
 
         const cellRect = cell.getBoundingClientRect();
@@ -1272,7 +1315,7 @@ export default class TodayModal extends Modal {
         const toIdx = (h: number, m: number) => (h * 2) + (m >= 30 ? 1 : 0);
         const slotIdx = toIdx(hh, mm);
 
-        const cell = this.gridContainer.querySelector(`.dayble-focus-cell[data-idx="${slotIdx}"]`);
+        const cell = this.gridContainer.querySelector<HTMLElement>(`.dayble-focus-cell[data-idx="${slotIdx}"]`);
         if (!cell) return;
 
         const cellRect = cell.getBoundingClientRect();
@@ -1303,7 +1346,7 @@ export default class TodayModal extends Modal {
         // an AM-to-PM event ends up hidden behind its morning part until the
         // next render. Wait for layout instead (bounded retries so a hidden
         // container can never spin forever).
-        const firstCell = gridContainer.querySelector('.dayble-focus-cell') as HTMLElement | null;
+        const firstCell = gridContainer.querySelector<HTMLElement>('.dayble-focus-cell');
         if (firstCell) {
             const rect = firstCell.getBoundingClientRect();
             if (rect.height === 0 || rect.width === 0) {
@@ -1404,7 +1447,7 @@ export default class TodayModal extends Modal {
                         const sh = Math.floor(sMin / 60);
                         const sm = sMin % 60;
                         const startIdx = toIdx(sh, sm);
-                        const startCell = gridContainer.querySelector(`.dayble-focus-cell[data-idx="${startIdx}"][data-day="${dIdx}"]`);
+                        const startCell = gridContainer.querySelector<HTMLElement>(`.dayble-focus-cell[data-idx="${startIdx}"][data-day="${dIdx}"]`);
                         if (!startCell) return;
                         const sRect = startCell.getBoundingClientRect();
                         const gRect = gridContainer.getBoundingClientRect();
@@ -1425,7 +1468,7 @@ export default class TodayModal extends Modal {
                         const left = (sRect.left - gRect.left) + (column * colWidth);
                         const width = colWidth;
 
-                        const item = this.view?.createEventItem(ev, false, true, false) || document.createElement('div');
+                        const item = this.view?.createEventItem(ev, false, true, false, false, true) || document.createElement('div');
                         item.addClass('dayble-focus-event-abs');
                         let isResizingCurrently = false;
 
@@ -1487,10 +1530,10 @@ export default class TodayModal extends Modal {
                             const rect = item.getBoundingClientRect();
                             const y = e.clientY - rect.top;
                             if (y < EDGE_SIZE || y > rect.height - EDGE_SIZE) {
-                                (item as HTMLElement).setCssProps({ 'cursor': 'ns-resize' });
+                                item.setCssProps({ 'cursor': 'ns-resize' });
                                 item.setAttribute('draggable', 'false');
                             } else {
-                                (item as HTMLElement).setCssProps({ 'cursor': 'pointer' });
+                                item.setCssProps({ 'cursor': 'pointer' });
                                 item.setAttribute('draggable', 'true');
                             }
                         });
@@ -1634,16 +1677,40 @@ export default class TodayModal extends Modal {
                         if (!this.view?.plugin?.settings?.disableTouchSupport) {
                             let touchDragStarted = false;
                             let touchDragTimer: ReturnType<typeof setTimeout> | null = null;
+                            let touchStartX = 0;
+                            let touchStartY = 0;
+                            const clearTouchDragTimer = () => {
+                                if (touchDragTimer !== null) {
+                                    clearTimeout(touchDragTimer);
+                                    touchDragTimer = null;
+                                }
+                            };
+                            const resetTouchDrag = () => {
+                                clearTouchDragTimer();
+                                touchDragStarted = false;
+                                item.removeClass('dragging');
+                                this.dragId = undefined;
+                                this.dragDuration = undefined;
+                                this.dragEl = undefined;
+                                this.gridContainer.querySelectorAll('.dayble-focus-cell.drop-target').forEach(el => el.removeClass('drop-target'));
+                                const indicator = this.contentEl.querySelector('.dayble-focus-drop');
+                                if (indicator) indicator.remove();
+                            };
                             item.addEventListener('touchstart', (e: TouchEvent) => {
+                                if (e.touches.length !== 1) return;
                                 const t = e.touches[0];
                                 if (!t) return;
+                                clearTouchDragTimer();
                                 touchDragStarted = false;
+                                touchStartX = t.clientX;
+                                touchStartY = t.clientY;
                                 const itemRect = item.getBoundingClientRect();
                                 const touchY = t.clientY - itemRect.top;
                                 // Check if touching resize edge
                                 if (touchY < EDGE_SIZE || touchY > itemRect.height - EDGE_SIZE) return;
                                 // Long-press to initiate drag
                                 touchDragTimer = setTimeout(() => {
+                                    touchDragTimer = null;
                                     touchDragStarted = true;
                                     if (navigator.vibrate) navigator.vibrate(50);
                                     this.dragId = ev.id;
@@ -1655,13 +1722,19 @@ export default class TodayModal extends Modal {
                             }, { passive: true });
 
                             item.addEventListener('touchmove', (e: TouchEvent) => {
-                                if (touchDragTimer) { clearTimeout(touchDragTimer); touchDragTimer = null; }
-                                if (!touchDragStarted || !this.dragId) return;
-                                e.stopPropagation(); // let scroller.touchmove handle the actual drag logic
+                                const t = e.touches[0];
+                                if (!t) return;
+                                if (!touchDragStarted || !this.dragId) {
+                                    if (touchDragTimer !== null && Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 8) {
+                                        clearTouchDragTimer();
+                                    }
+                                    return;
+                                }
+                                e.preventDefault();
                             }, { passive: false });
 
                             item.addEventListener('touchend', (e: TouchEvent) => {
-                                if (touchDragTimer) { clearTimeout(touchDragTimer); touchDragTimer = null; }
+                                clearTouchDragTimer();
                                 if (!touchDragStarted || !this.dragId) return;
                                 e.preventDefault();
                                 touchDragStarted = false;
@@ -1714,6 +1787,7 @@ export default class TodayModal extends Modal {
                                     } catch { /* intentional */ }
                                 })();
                             }, { passive: false });
+                            item.addEventListener('touchcancel', () => { resetTouchDrag(); }, { passive: true });
 
                             // Touch resize support
                             item.addEventListener('touchstart', (e: TouchEvent) => {
@@ -1765,6 +1839,7 @@ export default class TodayModal extends Modal {
                                 const onTouchEnd = () => {
                                     document.removeEventListener('touchmove', onTouchMove);
                                     document.removeEventListener('touchend', onTouchEnd);
+                                    document.removeEventListener('touchcancel', onTouchEnd);
                                     item.removeClass('resizing');
                                     setTimeout(() => { isResizingCurrently = false; }, 100);
 
@@ -1822,6 +1897,7 @@ export default class TodayModal extends Modal {
 
                                 document.addEventListener('touchmove', onTouchMove, { passive: false });
                                 document.addEventListener('touchend', onTouchEnd);
+                                document.addEventListener('touchcancel', onTouchEnd);
                             }, { passive: false });
                         }
                         overlay.appendChild(item);

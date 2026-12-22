@@ -1,10 +1,11 @@
-import { Plugin, WorkspaceLeaf, Notice, TFile, requestUrl, moment } from 'obsidian';
+import { Plugin, WorkspaceLeaf, Notice, TFile, requestUrl, moment, normalizePath } from 'obsidian';
 import type { DaybleSettings } from './types';
 import { DEFAULT_SETTINGS } from './types';
-import { VIEW_TYPE } from './constants';
+import { VIEW_TYPE, SETTINGS_VIEW_TYPE } from './constants';
 import { chooseTextColor } from './utils';
 import DaybleCalendarView from './CalendarView';
 import DaybleSettingTab from './settings/SettingTab';
+import DaybleSettingsView from './settings/SettingsView';
 import EventStyleSettingsModal from './settings/EventStyleSettingsModal';
 import PromptSearchModal from './modals/PromptSearchModal';
 import QuickAddEventModal from './modals/QuickAddEventModal';
@@ -56,34 +57,14 @@ export default class DaybleCalendarPlugin extends Plugin {
         while (hasMorePages) {
             const url = `https://api.github.com/repos/Kazi-Aidah/dayble-calendar/releases?page=${page}&per_page=100`;
             try {
-                let data = null;
-                if (typeof requestUrl === 'function') {
-                    try {
-                        const res = await requestUrl({
-                            url,
-                            headers: {
-                                'Accept': 'application/vnd.github.v3+json',
-                                'User-Agent': 'Obsidian-Dayble-Calendar'
-                            }
-                        });
-                        data = res.json || (res.text ? JSON.parse(res.text) : null);
-                    } catch { /* ignore */ }
-                }
-                if (!data) {
-                    try {
-                        const r = await requestUrl({
-                            url,
-                            headers: {
-                                'Accept': 'application/vnd.github.v3+json',
-                                'User-Agent': 'Obsidian-Dayble-Calendar'
-                            }
-                        });
-                        data = r.json;
-                    } catch {
-                        hasMorePages = false;
-                        break;
+                const res = await requestUrl({
+                    url,
+                    headers: {
+                        'Accept': 'application/vnd.github.v3+json',
+                        'User-Agent': 'Obsidian-Dayble-Calendar'
                     }
-                }
+                });
+                const data = res.json ?? (res.text ? JSON.parse(res.text) : null);
                 if (!Array.isArray(data) || data.length === 0) {
                     hasMorePages = false;
                 } else {
@@ -103,9 +84,8 @@ export default class DaybleCalendarPlugin extends Plugin {
 
     getDataFilePath(filename: string): string {
         const folder = this.settings.entriesFolder?.trim() || '';
-        if (!folder) return filename;
-        if (folder.endsWith('/')) return `${folder}${filename}`;
-        return `${folder}/${filename}`;
+        if (!folder) return normalizePath(filename);
+        return normalizePath(`${folder}/${filename}`);
     }
 
     async onStorageFolderChange(newFolder: string) {
@@ -128,7 +108,7 @@ export default class DaybleCalendarPlugin extends Plugin {
         const categories = this.settings.eventCategories || [];
         const allTriggers = this.settings.triggers || [];
 
-        const sortedTriggers: unknown[] = [];
+        const sortedTriggers: NonNullable<DaybleSettings['triggers']> = [];
         for (const cat of categories) {
             const catTriggers = allTriggers.filter(t => t.categoryId === cat.id);
             sortedTriggers.push(...catTriggers);
@@ -147,13 +127,14 @@ export default class DaybleCalendarPlugin extends Plugin {
         this.applyEventStyleVars();
 
         this.registerView(VIEW_TYPE, leaf => new DaybleCalendarView(leaf, this));
+        this.registerView(SETTINGS_VIEW_TYPE, leaf => new DaybleSettingsView(leaf, this));
 
         this.addRibbonIcon('calendar-heart', 'Dayble calendar', () => {
             void this.openDayble();
         });
 
         // Register commands conditionally based on hiddenCommands setting
-        const registerCmd = (cmd: { id: string, name: string, callback?: () => void, checkCallback?: (checking: boolean) => boolean }) => {
+        const registerCmd = (cmd: { id: string, name: string, callback?: () => unknown, checkCallback?: (checking: boolean) => boolean }) => {
             if (this.settings.hiddenCommands?.includes(cmd.id)) return;
             if (cmd.checkCallback) {
                 this.addCommand({ id: cmd.id, name: cmd.name, checkCallback: cmd.checkCallback });
@@ -163,81 +144,23 @@ export default class DaybleCalendarPlugin extends Plugin {
         };
 
         registerCmd({ id: 'open-calendar', name: 'Open calendar', callback: () => void this.openDayble() });
-        registerCmd({
-            id: 'open-monthly-view',
-            name: 'Open month view',
-            callback: async () => {
-                await this.openDayble();
-                const view = this.getCalendarView();
-                if (view) {
-                    this.settings.calendarView = 'Month';
-                    this.settings.calendarWeekActive = false;
-                    await this.saveSettings();
-                    await view.loadAllEntries();
-                    try { await view.render(); } catch { /* intentional */ }
+        registerCmd({ id: 'open-settings-tab', name: 'Open plugin settings as tab', callback: () => void this.openSettingsTab() });
+        const registerViewCommand = (viewType: 'Month' | 'Week' | '3day' | 'Day' | 'Agenda', id: string, name: string) => {
+            registerCmd({
+                id,
+                name,
+                checkCallback: (checking) => {
+                    if (this.settings.hiddenViews?.includes(viewType)) return false;
+                    if (!checking) void this.openViewPreset(viewType);
+                    return true;
                 }
-            }
-        });
-        registerCmd({
-            id: 'open-weekly-view',
-            name: 'Open week view',
-            callback: async () => {
-                await this.openDayble();
-                const view = this.getCalendarView();
-                if (view) {
-                    this.settings.calendarView = 'Week';
-                    this.settings.calendarWeekActive = true;
-                    await this.saveSettings();
-                    await view.loadAllEntries();
-                    try { await view.render(); } catch { /* intentional */ }
-                }
-            }
-        });
-        registerCmd({
-            id: 'open-3day-view',
-            name: 'Open 3-day view',
-            callback: async () => {
-                await this.openDayble();
-                const view = this.getCalendarView();
-                if (view) {
-                    this.settings.calendarView = '3day';
-                    this.settings.calendarWeekActive = false;
-                    await this.saveSettings();
-                    await view.loadAllEntries();
-                    try { await view.render(); } catch { /* intentional */ }
-                }
-            }
-        });
-        registerCmd({
-            id: 'open-daily-view',
-            name: 'Open day view',
-            callback: async () => {
-                await this.openDayble();
-                const view = this.getCalendarView();
-                if (view) {
-                    this.settings.calendarView = 'Day';
-                    this.settings.calendarWeekActive = false;
-                    await this.saveSettings();
-                    await view.loadAllEntries();
-                    try { await view.render(); } catch { /* intentional */ }
-                }
-            }
-        });
-        registerCmd({
-            id: 'open-agenda-view',
-            name: 'Open agenda',
-            callback: async () => {
-                await this.openDayble();
-                const view = this.getCalendarView();
-                if (view) {
-                    this.settings.calendarView = 'Agenda';
-                    this.settings.calendarWeekActive = false;
-                    await this.saveSettings();
-                    await view.loadAllEntries();
-                    try { await view.render(); } catch { /* intentional */ }
-                }
-            }
-        });
+            });
+        };
+        registerViewCommand('Month', 'open-monthly-view', 'Open month view');
+        registerViewCommand('Week', 'open-weekly-view', 'Open week view');
+        registerViewCommand('3day', 'open-3day-view', 'Open 3-day view');
+        registerViewCommand('Day', 'open-daily-view', 'Open day view');
+        registerViewCommand('Agenda', 'open-agenda-view', 'Open agenda');
         registerCmd({
             id: 'toggle-pinned-month',
             name: 'Show only pinned events in month view',
@@ -389,7 +312,7 @@ export default class DaybleCalendarPlugin extends Plugin {
                 if (!this.settings.replaceHomepageWithSidecards) return;
                 if (!leaf) return;
                 try {
-                    const viewType = (leaf.view as unknown)?.getViewType?.();
+                    const viewType = leaf.view?.getViewType?.();
                     if (viewType === VIEW_TYPE) return;
                     const state = leaf.getViewState?.();
                     if (state?.type === 'empty' && !state?.state?.file) {
@@ -399,21 +322,37 @@ export default class DaybleCalendarPlugin extends Plugin {
             })
         );
 
-        try { await this.ensureEntriesFolder(); } catch { /* intentional */ }
+        // Vault work waits until the workspace is ready so onload stays on the fast path.
+        this.app.workspace.onLayoutReady(() => {
+            void this.ensureEntriesFolder();
+        });
     }
 
     onunload() {
         // Do not detach leaves here to respect user layout
-        document.documentElement.style.removeProperty('--dayble-event-title-font-size');
-        document.documentElement.style.removeProperty('--dayble-event-desc-font-size');
-        document.documentElement.style.removeProperty('--dayble-event-icon-gap');
-        document.documentElement.style.removeProperty('--event-horizontal-padding');
-        document.documentElement.style.removeProperty('--dayble-complete-opacity');
+        const props = [
+            '--dayble-event-title-font-size',
+            '--dayble-event-desc-font-size',
+            '--dayble-event-icon-gap',
+            '--dayble-event-icon-size',
+            '--event-horizontal-padding',
+            '--dayble-complete-opacity',
+            '--dayble-day-number-opacity',
+            '--dayble-event-corner-shape',
+            '--dayble-day-corner-shape'
+        ];
+        props.forEach((prop) => document.documentElement.style.removeProperty(prop));
     }
 
     async loadSettings() {
         const data = await this.loadData();
         this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
+
+        // Legacy 'none' icon placement is now offered as 'hidden' in the UI.
+        if (this.settings.iconPlacement === 'none') this.settings.iconPlacement = 'hidden';
+        if (this.settings.agendaIconPlacement === 'none') this.settings.agendaIconPlacement = 'hidden';
+        if (this.settings.dayIconPlacement === 'none') this.settings.dayIconPlacement = 'hidden';
+        if (this.settings.weekIconPlacement === 'none') this.settings.weekIconPlacement = 'hidden';
 
         // Migration: split onlyShowPinnedEvents into Month and Week settings
         if (data && data.onlyShowPinnedEvents !== undefined) {
@@ -532,6 +471,7 @@ export default class DaybleCalendarPlugin extends Plugin {
         root.style.setProperty('--dayble-event-title-font-size', `${this.settings.eventTitleFontSize ?? 0.9}em`);
         root.style.setProperty('--dayble-event-desc-font-size', `${this.settings.eventDescFontSize ?? 0.85}em`);
         root.style.setProperty('--dayble-event-icon-gap', `${this.settings.eventIconGap ?? 6}px`);
+        root.style.setProperty('--dayble-event-icon-size', `${this.settings.eventIconSize ?? 16}px`);
         root.style.setProperty('--event-horizontal-padding', `${this.settings.eventHorizontalPadding ?? 12}px`);
         root.style.setProperty('--dayble-complete-opacity', String(this.settings.completeOpacity ?? 1));
         root.style.setProperty('--dayble-day-number-opacity', String(this.settings.dayNumberOpacity ?? 1));
@@ -547,6 +487,24 @@ export default class DaybleCalendarPlugin extends Plugin {
     async openDayble() {
         const leaf = this.getOrCreateLeaf();
         await leaf.setViewState({ type: VIEW_TYPE, active: true });
+        void this.app.workspace.revealLeaf(leaf);
+    }
+
+    async openViewPreset(viewType: 'Month' | 'Week' | '3day' | 'Day' | 'Agenda') {
+        await this.openDayble();
+        const view = this.getCalendarView();
+        if (!view) return;
+        this.settings.calendarView = viewType;
+        this.settings.calendarWeekActive = viewType === 'Week';
+        await this.saveSettings();
+        await view.loadAllEntries();
+        try { await view.render(); } catch { /* intentional */ }
+    }
+
+    async openSettingsTab() {
+        const existing = this.app.workspace.getLeavesOfType(SETTINGS_VIEW_TYPE);
+        const leaf = existing[0] ?? this.app.workspace.getLeaf('tab');
+        await leaf.setViewState({ type: SETTINGS_VIEW_TYPE, active: true });
         void this.app.workspace.revealLeaf(leaf);
     }
 
@@ -573,22 +531,22 @@ export default class DaybleCalendarPlugin extends Plugin {
         } catch { /* no tab group available */ }
         // Fallback: use the most-recently-active leaf or create one in the right sidebar
         return this.app.workspace.getLeaf(false)
-            ?? (this.app.workspace as unknown as { getRightLeaf: (split: boolean) => WorkspaceLeaf }).getRightLeaf(false);
+            ?? this.app.workspace.getRightLeaf(false)
+            ?? this.app.workspace.getLeaf(true);
     }
 
     async ensureEntriesFolder() {
-        const folder = this.settings.entriesFolder;
-        if (!folder || folder.trim() === '') {
+        const rawFolder = this.settings.entriesFolder;
+        if (!rawFolder || rawFolder.trim() === '') {
             return;
         }
+        const folder = normalizePath(rawFolder.trim());
+        this.settings.entriesFolder = folder;
+        if (this.app.vault.getFolderByPath(folder)) return;
         try {
-            await this.app.vault.adapter.stat(folder);
+            await this.app.vault.createFolder(folder);
         } catch {
-            try {
-                await this.app.vault.createFolder(folder);
-            } catch {
-                // Ignore folder exists error
-            }
+            // Folder may already exist or the path may be invalid
         }
     }
 

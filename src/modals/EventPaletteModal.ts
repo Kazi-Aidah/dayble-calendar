@@ -37,7 +37,7 @@ export default class EventPaletteModal extends Modal {
         const c = this.contentEl;
         c.empty();
         c.addClass('db-modal');
-        c.createEl('h3', { text: 'Event Appearance', cls: 'dayble-modal-title db-modal-title' });
+        c.createEl('h3', { text: 'Event appearance', cls: 'dayble-modal-title db-modal-title' });
 
         const body = c.createDiv({ cls: 'dayble-palette-body' });
 

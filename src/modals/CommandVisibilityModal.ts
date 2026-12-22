@@ -20,7 +20,7 @@ export default class CommandVisibilityModal extends Modal {
 
         contentEl.createEl('h2', { text: 'Display commands', cls: 'dayble-command-title' });
         contentEl.createEl('p', {
-            text: 'Choose which plugin commands are visible in the command palette.',
+            text: 'Choose which commands show in the palette.',
             cls: 'dayble-command-desc'
         });
 
@@ -35,8 +35,10 @@ export default class CommandVisibilityModal extends Modal {
         const isHidden = (fullId: string) => getHidden().includes(fullId);
 
         let commands: Array<{ id: string; name: string }> = [];
-        const all = ((this.app as unknown) as { commands: { listCommands: () => Array<{ id: string; name: string }> } }).commands
-            .listCommands();
+        const commandsApi = (this.app as typeof this.app & {
+            commands: { listCommands: () => Array<{ id: string; name: string }> };
+        }).commands;
+        const all = commandsApi.listCommands();
         commands = (all || [])
             .filter(
                 (c) =>

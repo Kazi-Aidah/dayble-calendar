@@ -117,6 +117,17 @@ My original idea for this plugin was to have two panes in one tab: one showing t
 While building it, I realized that setup wasn’t all that useful. So I brought my old (but very customizable) calendar concept here instead.
 
 
+## Data Storage
+Dayble Calendar stores its data as plain JSON files inside your vault:
+- Event data is split across monthly files (for example `2026January.json`) in your configured storage folder.
+- The holder list is stored in `holder.json` in the same folder.
+- Plugin settings are stored in Obsidian's plugin data file (`data.json`).
+
+Everything stays local in your vault. You can back up or version these files like any other note.
+
+## Network Use
+Dayble Calendar works fully offline. The only network request is made when you manually open the Changelog modal: it fetches release notes from the GitHub Releases API (`https://api.github.com/repos/Kazi-Aidah/dayble-calendar/releases`). No telemetry, analytics, or background requests are sent.
+
 ## Installation
 Dayble Calendar isn’t available in the Obsidian Community Plugins yet, so you’ll need to install it manually.
 

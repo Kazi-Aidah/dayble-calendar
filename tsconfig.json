@@ -25,6 +25,8 @@
   "exclude": [
     "src/CalendarView_raw.ts",
     "src/CalendarView_class.ts",
+    "tests",
+    "scripts",
     "node_modules"
   ]
 }

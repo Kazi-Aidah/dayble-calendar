@@ -1,9 +1,10 @@
 import { App, Modal, setIcon, moment } from 'obsidian';
 import type { DaybleEvent } from '../types';
+import type DaybleCalendarView from '../CalendarView';
 import { renderMarkdown, chooseTextColor, hexToRgba } from '../utils';
 
 export default class PromptSearchModal extends Modal {
-    view: unknown; // DaybleCalendarView — typed as any to avoid circular dependency
+    view: DaybleCalendarView;
     query: string = '';
     results: DaybleEvent[] = [];
     selectedIndex: number = 0;
@@ -11,7 +12,7 @@ export default class PromptSearchModal extends Modal {
     cacheLoaded: boolean = false;
     debounceTimer?: number;
 
-    constructor(app: App, view: unknown) {
+    constructor(app: App, view: DaybleCalendarView) {
         super(app);
         this.view = view;
         try {
@@ -43,7 +44,7 @@ export default class PromptSearchModal extends Modal {
                 row.onmouseenter = () => { this.selectedIndex = i; render(); ensureSelectedVisible(); };
                 const content = row.createDiv({ cls: 'suggestion-content' });
 
-                const preview = document.createElement('div');
+                const preview: HTMLElement = document.createElement('div');
                 preview.className = 'dayble-event dayble-title-align-left dayble-desc-align-left dayble-icon-placement-left';
 
                 const inner = preview.createDiv({ cls: 'dayble-event-inner' });
@@ -56,8 +57,8 @@ export default class PromptSearchModal extends Modal {
                     renderMarkdown(ev.description || '', descEl, this.app);
                 }
 
-                const category = this.view.plugin.settings.eventCategories?.find((c: unknown) => c.id === ev.categoryId);
-                const state = ev.stateId ? (this.view.plugin.settings.eventStates || []).find((s: unknown) => s.id === ev.stateId) : null;
+                const category = this.view.plugin.settings.eventCategories?.find((c) => c.id === ev.categoryId);
+                const state = ev.stateId ? (this.view.plugin.settings.eventStates || []).find((s) => s.id === ev.stateId) : null;
                 const effect = state ? state.effect : (category ? category.effect : null);
                 const anim = state ? state.animation : (category ? category.animation : null);
                 const anim2 = state ? state.animation2 : (category ? category.animation2 : null);
@@ -78,7 +79,7 @@ export default class PromptSearchModal extends Modal {
                 const colorName = ev.colorName || (!ev.color && !category ? this.view.plugin.settings.defaultEventColorName : undefined);
                 if (colorName) {
                     const allSwatches = [...(this.view.plugin.settings.swatches || []), ...(this.view.plugin.settings.userCustomSwatches || [])];
-                    const swatch = allSwatches.find((s: unknown) => (s.name || '').toLowerCase() === colorName.toLowerCase());
+                    const swatch = allSwatches.find((s) => (s.name || '').toLowerCase() === colorName.toLowerCase());
                     if (swatch) {
                         preview.classList.add('dayble-event-colored');
                         const opacity = this.view.plugin.settings.eventBgOpacity ?? 1;
@@ -97,7 +98,7 @@ export default class PromptSearchModal extends Modal {
                     if (ev.color) {
                         bgColor = ev.color;
                         textColor = ev.textColor || chooseTextColor(ev.color);
-                        (preview as HTMLElement).dataset.color = ev.color;
+                        preview.dataset.color = ev.color;
                     } else if (category && category.bgColor) {
                         bgColor = category.bgColor;
                         textColor = category.textColor;
@@ -113,12 +114,12 @@ export default class PromptSearchModal extends Modal {
                             '--event-border-color': borderColor
                         });
                         preview.classList.add('dayble-event-colored');
-                        const descEl = preview.querySelector('.dayble-event-desc');
+                        const descEl = preview.querySelector<HTMLElement>('.dayble-event-desc');
                         if (descEl) descEl.setCssProps({ 'color': textColor });
                     }
                 }
 
-                (preview as unknown).setCssProps?.({ 'width': '100%' });
+                preview.setCssProps({ 'width': '100%' });
                 content.appendChild(preview);
 
                 const note = content.createDiv({ cls: 'suggestion-note' });
@@ -225,7 +226,7 @@ export default class PromptSearchModal extends Modal {
             const [y, m, d] = dateStr.split('-').map(Number);
             this.view.currentDate = new Date(y, (m || 1) - 1, d || 1);
             await this.view.loadAllEntries();
-            this.view.render();
+            await this.view.render();
             setTimeout(() => {
                 const nodes = Array.from(this.view.containerEl.querySelectorAll(`.dayble-event[data-id="${ev.id}"]`));
                 nodes.forEach(n => (n as HTMLElement).classList.add('dayble-event-highlight'));

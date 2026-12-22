@@ -7,3 +7,5 @@ data.json
 .history/
 compare/
 todos.md
+main.js
+.test-dist/

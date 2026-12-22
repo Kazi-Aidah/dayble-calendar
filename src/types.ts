@@ -69,9 +69,32 @@ export interface EventState {
 export interface DaybleSettings {
     weekStartDay: number;
     entriesFolder: string;
-    iconPlacement?: 'left' | 'left-top' | 'left-bottom' | 'right' | 'right-top' | 'right-bottom' | 'none' | 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
+    iconPlacement?: 'left' | 'left-top' | 'left-bottom' | 'right' | 'right-top' | 'right-bottom' | 'none' | 'hidden' | 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
     eventTitleAlign?: 'left' | 'center' | 'right' | 'center-left';
     eventDescAlign?: 'left' | 'center' | 'right' | 'center-left';
+    agendaIconPlacement?: 'inherit' | 'left' | 'left-top' | 'left-bottom' | 'right' | 'right-top' | 'right-bottom' | 'none' | 'hidden' | 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
+    agendaTitleAlign?: 'inherit' | 'left' | 'center' | 'right' | 'center-left';
+    agendaDescAlign?: 'inherit' | 'left' | 'center' | 'right' | 'center-left';
+    agendaIconGap?: number; // px, undefined inherits eventIconGap
+    agendaIconSize?: number; // px, undefined inherits eventIconSize
+    agendaBorderRadius?: number; // px, undefined inherits eventBorderRadius
+    agendaShape?: DaybleShape; // undefined inherits eventShape
+    dayIconPlacement?: 'inherit' | 'left' | 'left-top' | 'left-bottom' | 'right' | 'right-top' | 'right-bottom' | 'none' | 'hidden' | 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
+    dayTitleAlign?: 'inherit' | 'left' | 'center' | 'right' | 'center-left';
+    dayDescAlign?: 'inherit' | 'left' | 'center' | 'right' | 'center-left';
+    dayIconGap?: number; // px, undefined inherits eventIconGap
+    dayIconSize?: number; // px, undefined inherits eventIconSize
+    dayBorderRadius?: number; // px, undefined inherits eventBorderRadius
+    dayShape?: DaybleShape; // undefined inherits eventShape
+    weekIconPlacement?: 'inherit' | 'left' | 'left-top' | 'left-bottom' | 'right' | 'right-top' | 'right-bottom' | 'none' | 'hidden' | 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
+    weekTitleAlign?: 'inherit' | 'left' | 'center' | 'right' | 'center-left';
+    weekDescAlign?: 'inherit' | 'left' | 'center' | 'right' | 'center-left';
+    weekIconGap?: number; // px, undefined inherits eventIconGap
+    weekIconSize?: number; // px, undefined inherits eventIconSize
+    weekBorderRadius?: number; // px, undefined inherits eventBorderRadius
+    weekShape?: DaybleShape; // undefined inherits eventShape
+    agendaFilter?: 'all' | 'today' | 'upcoming';
+    hiddenViews?: Array<'Month' | 'Week' | '3day' | 'Day' | 'Agenda'>;
     eventTitleFontSize?: number; // em, font size of event titles
     eventDescFontSize?: number; // em, font size of event descriptions
     timeFormat?: '24h' | '12h' | 'system';
@@ -91,6 +114,7 @@ export interface DaybleSettings {
     eventVerticalPadding?: number; // px, controls event vertical padding
     eventHorizontalPadding?: number; // px, controls event horizontal padding
     eventIconGap?: number; // px, space between the event icon and its text
+    eventIconSize?: number; // px, size of event icons
     onlyAnimateToday?: boolean;
     completeBehavior?: 'none' | 'strikethrough' | 'hide' | 'color';
     completeColor?: string;
@@ -154,6 +178,17 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     iconPlacement: 'left-top',
     eventTitleAlign: 'left',
     eventDescAlign: 'left',
+    agendaIconPlacement: 'inherit',
+    agendaTitleAlign: 'inherit',
+    agendaDescAlign: 'inherit',
+    agendaFilter: 'all',
+    hiddenViews: [],
+    dayIconPlacement: 'inherit',
+    dayTitleAlign: 'inherit',
+    dayDescAlign: 'inherit',
+    weekIconPlacement: 'inherit',
+    weekTitleAlign: 'inherit',
+    weekDescAlign: 'inherit',
     eventTitleFontSize: 0.9,
     eventDescFontSize: 0.85,
     timeFormat: '12h',
@@ -170,6 +205,7 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     eventVerticalPadding: 8,
     eventHorizontalPadding: 12,
     eventIconGap: 6,
+    eventIconSize: 16,
     onlyAnimateToday: false,
     completeBehavior: 'none',
     completeColor: '',

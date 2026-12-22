@@ -166,32 +166,17 @@
     
     .dayble-view-select {
         width: 65px !important;
-        margin-right: 2px !important;
+        margin-right: var(--size-2-1) !important;
     }
 }
 
 .dayble-view-select {
-    background: var(--background-primary);
-    color: var(--text-normal);
-    border: 1px solid var(--background-modifier-border);
-    border-radius: var(--button-radius);
-    padding: 2px 4px;
-    font-size: 0.85em;
     cursor: pointer;
-    margin-right: 4px;
+    margin-right: var(--size-4-1);
+    padding: var(--size-2-1) var(--size-2-2);
+    width: 70px;
     text-align: center;
     text-align-last: center;
-    width: 70px;
-}
-
-.dayble-view-select option {
-    background: var(--background-primary);
-    color: var(--text-normal);
-}
-
-.dayble-view-select:hover {
-    background: var(--background-modifier-hover);
-    color: var(--text-normal);
 }
 
 /* Category visibility filter — custom popover only. The header button and the
@@ -338,6 +323,25 @@
     overflow-x: hidden;
     width: 100%;
     position: relative;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+}
+
+.dayble-focus-scroll,
+.dayble-holder-list {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+}
+
+@media (hover: none), (pointer: coarse) {
+    .dayble-day,
+    .dayble-event,
+    .dayble-focus-cell,
+    .dayble-focus-time {
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
+    }
 }
 
 .dayble-calendar.dayble-month-mode,
@@ -366,11 +370,52 @@ body.is-mobile .dayble-calendar {
     min-width: 0;
 }
 
+/* Let the focus scroller own vertical scrolling in day and 3-day views instead of
+   letting the grid grow to its full content height. Exclude capture mode, which
+   expands the whole grid for image export. */
+.dayble-root:not(.dayble-capturing) .dayble-calendar.dayble-day-mode .dayble-grid,
+.dayble-root:not(.dayble-capturing) .dayble-calendar.dayble-3day-mode .dayble-grid {
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+    box-sizing: border-box;
+}
+
+.dayble-modal-column > .dayble-footer-day-mode {
+    flex: 0 0 auto;
+}
+
+/* Empty clicks/slots already create events in Day and 3 Day views, so the footer
+   add-event button is redundant there. Keep it for the standalone Today modal. */
+.dayble-calendar.dayble-day-mode .dayble-footer-day-mode,
+.dayble-calendar.dayble-3day-mode .dayble-footer-day-mode {
+    display: none;
+}
+
 .dayble-day-mode-container,
 .dayble-3day-container,
 .dayble-agenda-container {
+    grid-column: 1 / span 7;
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4-2);
+    padding: var(--size-4-3);
     width: 100%;
     min-width: 0;
+}
+
+.dayble-agenda-filter {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--size-4-2);
+    flex-wrap: wrap;
+}
+
+.dayble-agenda-filter-group {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--size-2-3);
 }
 
 .dayble-holder {
@@ -440,9 +485,42 @@ body.is-mobile .dayble-calendar {
 }
 
 .dayble-weekly-notes.dayble-weekly-notes-container {
+    flex: 0 0 auto;
     border-top: 1px solid var(--background-modifier-border);
     padding: 10px;
     padding-top: 0px;
+}
+
+.dayble-weekly-drag-handle {
+    position: absolute;
+    top: -6px;
+    left: 0;
+    right: 0;
+    height: 12px;
+    z-index: 5;
+    cursor: row-resize;
+    background: transparent;
+    user-select: none;
+    touch-action: none;
+}
+
+.dayble-weekly-drag-handle::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 5px;
+    height: 2px;
+    background: var(--interactive-accent);
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    pointer-events: none;
+}
+
+.dayble-weekly-drag-handle:hover::before,
+.dayble-weekly-drag-handle:active::before,
+.dayble-weekly-notes-container.is-resizing .dayble-weekly-drag-handle::before {
+    opacity: 1;
 }
 
 .dayble-weekly-notes-header {
@@ -461,7 +539,6 @@ body.is-mobile .dayble-calendar {
 .dayble-weekly-notes-textarea.dayble-textarea-auto {
     background: var(--background-primary-alt) !important;
     border-radius: var(--radius-m);
-    height: 100px;
 }
 
 .dayble-weekly-notes-textarea {
@@ -479,10 +556,16 @@ body.is-mobile .dayble-calendar {
     overflow-y: auto;
 }
 
+.dayble-weekly-notes-textarea.dayble-textarea-auto {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+}
+
 .dayble-weekly-notes-textarea:focus {
-    outline: none;
-    border-color: var(--interactive-accent);
-    box-shadow: 0 0 0 2px rgba(var(--interactive-accent-rgb), 0.1);
+    outline: none !important;
+    border-color: var(--divider-color) !important;
+    box-shadow: none !important;
 }
 
 .dayble-holder-list {
@@ -518,7 +601,7 @@ body.is-mobile .dayble-calendar {
 }
 
 .dayble-grid.dayble-day-mode,
-.dayble-grid.dayble-day-mode {
+.dayble-grid.dayble-3day-mode {
     padding-bottom: 0 !important;
     margin-bottom: 0 !important;
     width: 100%;
@@ -695,11 +778,20 @@ body.is-mobile .dayble-calendar {
 
 .dayble-agenda-date-header {
     font-size: 0.9em;
+    font-weight: 700;
     color: var(--text-accent);
-    margin-top: 15px;
-    margin-bottom: 5px;
+    margin-top: var(--size-4-5);
+    padding-bottom: var(--size-4-1);
     text-transform: uppercase;
     letter-spacing: 0.05em;
+}
+
+.dayble-no-events {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: var(--size-4-4);
+    margin-bottom: var(--size-4-4);
 }
 
 .dayble-lane-walls {
@@ -729,14 +821,14 @@ body.is-mobile .dayble-calendar {
     transition: opacity 0.2s ease, filter 0.2s ease transform 0.2s ease;
 }
 .dayble-day-mode .dayble-focus-grid-container .dayble-focus-event-abs {
-   border-radius: 0 !important;
+   border-radius: var(--event-border-radius, 0) !important;
    clip-path: none !important;
 }
 
 .dayble-modal-wide .dayble-focus-grid-container .dayble-event,
 .dayble-day-mode .dayble-focus-grid-container .dayble-event,
 .dayble-3day-mode .dayble-focus-grid-container .dayble-event {
-   border-radius: 0 !important;
+   border-radius: var(--event-border-radius, 0) !important;
    clip-path: inset(2px 0 2px 0) !important;
 }
 
@@ -1201,9 +1293,14 @@ body:has(.workspace-leaf.mod-active .workspace-leaf-content[data-type="dayble-ca
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    min-width: 1.2em;
-    height: 1.2em;
+    width: var(--dayble-event-icon-size, 16px);
+    height: var(--dayble-event-icon-size, 16px);
     line-height: 1;
+}
+
+.dayble-event-icon svg {
+    width: var(--dayble-event-icon-size, 16px) !important;
+    height: var(--dayble-event-icon-size, 16px) !important;
 }
 
 .dayble-icon-list {
@@ -2847,6 +2944,204 @@ body .act-tabs-container button.act-tab-button:focus-visible {
     flex-wrap: wrap;
 }
 
+/* Styling overrides accordion in Appearance settings */
+.dayble-styling-overrides {
+    border-top: 1px solid var(--background-modifier-border);
+    padding-top: 4px;
+}
+
+.dayble-override-section {
+    margin-top: 4px;
+    border-top: 1px solid var(--background-modifier-border);
+}
+
+.dayble-first-appearance-section {
+    margin-top: var(--size-4-4);
+}
+
+.dayble-override-summary {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 0 8px;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+}
+
+.dayble-override-summary::-webkit-details-marker {
+    display: none;
+}
+
+.dayble-override-chevron {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    margin-top: 2px;
+    flex: 0 0 auto;
+    color: var(--text-muted);
+    transition: transform 0.15s ease;
+}
+
+.dayble-override-chevron svg {
+    width: 16px;
+    height: 16px;
+}
+
+.dayble-styling-overrides[open] > .dayble-override-summary .dayble-override-chevron,
+.dayble-override-section[open] > .dayble-override-summary .dayble-override-chevron {
+    transform: rotate(90deg);
+}
+
+.dayble-override-summary-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.dayble-override-title {
+    color: var(--text-normal);
+    font-size: var(--font-ui-medium, 15px);
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.dayble-styling-overrides-title {
+    font-size: 1.35em;
+    font-weight: 700;
+}
+
+.dayble-styling-overrides > .dayble-override-summary .dayble-override-desc {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dayble-override-desc {
+    color: var(--text-muted);
+    font-size: 0.85em;
+    line-height: 1.35;
+}
+
+.dayble-override-reset {
+    flex: 0 0 auto;
+    margin-left: 8px;
+    margin-top: 1px;
+}
+
+.dayble-override-body {
+    padding: 0 0 6px 24px;
+}
+
+.dayble-styling-overrides-body {
+    padding-left: 24px;
+}
+
+/* Settings tab view */
+.dayble-settings-tab-view {
+    height: 100%;
+    overflow-y: auto;
+    padding: 24px 32px 48px;
+    box-sizing: border-box;
+}
+
+.dayble-settings-tab-host {
+    max-width: 900px;
+    margin: 0 auto;
+}
+
+.dayble-settings-tab-embedded.vertical-tab-content {
+    padding: 0 !important;
+    overflow: visible !important;
+}
+
+.dayble-settings-content .setting-item-description {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Settings search */
+.dayble-settings-search {
+    position: relative;
+    margin: 0 0 var(--size-4-3) 0;
+}
+
+.dayble-settings-search-results {
+    position: absolute;
+    top: calc(100% + var(--size-4-1));
+    left: 0;
+    right: 0;
+    z-index: 1000;
+    display: none;
+    flex-direction: column;
+    gap: var(--size-2-1);
+    max-height: 320px;
+    overflow-y: auto;
+    padding: var(--size-4-1);
+    background: var(--background-primary);
+    border: var(--border-width) solid var(--background-modifier-border);
+    border-radius: var(--radius-m);
+    box-shadow: var(--shadow-s);
+}
+
+.dayble-settings-search-results.is-visible {
+    display: flex;
+}
+
+.dayble-settings-search-result {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--size-2-1);
+    padding: var(--size-4-1) var(--size-4-2);
+    cursor: pointer;
+    text-align: left;
+}
+
+.dayble-settings-search-result:hover,
+.dayble-settings-search-result:focus-visible {
+    background: var(--background-modifier-hover);
+}
+
+.dayble-settings-search-result-name {
+    color: var(--text-normal);
+    font-size: var(--font-ui-medium, 14px);
+    font-weight: 500;
+}
+
+.dayble-settings-search-result-context {
+    color: var(--text-muted);
+    font-size: 0.82em;
+}
+
+.dayble-settings-search-empty {
+    padding: var(--size-4-2);
+    color: var(--text-muted);
+    font-size: 0.9em;
+}
+
+.dayble-settings-search-target {
+    animation: dayble-settings-search-pulse 1.6s ease-out;
+    border-radius: var(--input-radius);
+}
+
+@keyframes dayble-settings-search-pulse {
+    0%, 35% {
+        background-color: var(--background-modifier-hover);
+        box-shadow: 0 0 0 2px var(--interactive-accent);
+    }
+    100% {
+        background-color: transparent;
+        box-shadow: none;
+    }
+}
+
 .dayble-drag-ghost {
     position: absolute;
     top: -1000px;
@@ -2859,6 +3154,7 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 
 .dayble-modal-full-height {
     max-height: 100% !important;
+    min-height: 0 !important;
     display: flex;
     flex-direction: column;
 }
@@ -2974,7 +3270,7 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 .dayble-focus-cell.sel-bottom::after { outline: 0px solid var(--interactive-accent); opacity: 0.3; }
 
 .dayble-day-mode .dayble-focus-grid-container .dayble-event {
-   border-radius: 0 !important;
+   border-radius: var(--event-border-radius, 0) !important;
    clip-path: inset(2px 0 2px 0) !important;
 }
 
@@ -3148,7 +3444,7 @@ body .act-tabs-container button.act-tab-button:focus-visible {
     cursor: pointer;
     background: var(--background-primary);
     border: var(--event-border-width, 2px) solid var(--event-border-color, var(--background-modifier-border));
-    border-radius: 0 !important;
+    border-radius: var(--event-border-radius, 0) !important;
     clip-path: none !important;
     padding: 2px 4px;
     display: flex !important;
@@ -3205,8 +3501,13 @@ body .act-tabs-container button.act-tab-button:focus-visible {
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: 14px;
-    height: 14px;
+    width: calc(var(--dayble-event-icon-size, 16px) * 0.875);
+    height: calc(var(--dayble-event-icon-size, 16px) * 0.875);
+}
+
+.dayble-event-compact .dayble-event-icon svg {
+    width: calc(var(--dayble-event-icon-size, 16px) * 0.875) !important;
+    height: calc(var(--dayble-event-icon-size, 16px) * 0.875) !important;
 }
 
 .dayble-event-compact .dayble-event-inner {
@@ -3255,16 +3556,11 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 }
 
 .dayble-3day-container {
-    margin-top: 6px;
     grid-column: 1 / span 7;
     height: 100%;
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: 8px;
     overflow: hidden;
-    background: var(--background-primary);
-    max-height: calc(100% - 12px);
 }
 
 .dayble-3day-header {
@@ -3445,8 +3741,8 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 .dayble-3day-all-day-day .dayble-event-inner .dayble-event-icon {
     order: -1 !important;
     flex-shrink: 0 !important;
-    width: 14px !important;
-    height: 14px !important;
+    width: calc(var(--dayble-event-icon-size, 16px) * 0.875) !important;
+    height: calc(var(--dayble-event-icon-size, 16px) * 0.875) !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
@@ -3455,8 +3751,8 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 
 .dayble-all-day-section .dayble-event-inner .dayble-event-icon svg,
 .dayble-3day-all-day-day .dayble-event-inner .dayble-event-icon svg {
-    width: 14px !important;
-    height: 14px !important;
+    width: calc(var(--dayble-event-icon-size, 16px) * 0.875) !important;
+    height: calc(var(--dayble-event-icon-size, 16px) * 0.875) !important;
 }
 
 .dayble-title-align-center-left .dayble-event-title-container {
@@ -3543,6 +3839,186 @@ body .act-tabs-container button.act-tab-button:focus-visible {
     width: 100% !important;
 }
 
+/* Agenda alignment must win over the inherited text-align used by all-day rows,
+   otherwise the description alignment class on the item can override the title. */
+.dayble-agenda-container .dayble-title-align-left .dayble-event-inner .dayble-event-title {
+    text-align: left !important;
+}
+
+.dayble-agenda-container .dayble-title-align-center .dayble-event-inner .dayble-event-title {
+    text-align: center !important;
+}
+
+.dayble-agenda-container .dayble-title-align-right .dayble-event-inner .dayble-event-title {
+    text-align: right !important;
+}
+
+.dayble-agenda-container .dayble-title-align-center-left .dayble-event-inner .dayble-event-title {
+    text-align: left !important;
+}
+
+.dayble-agenda-container .dayble-desc-align-left .dayble-event-inner .dayble-event-desc {
+    text-align: left !important;
+}
+
+.dayble-agenda-container .dayble-desc-align-center .dayble-event-inner .dayble-event-desc {
+    text-align: center !important;
+}
+
+.dayble-agenda-container .dayble-desc-align-right .dayble-event-inner .dayble-event-desc {
+    text-align: right !important;
+}
+
+.dayble-agenda-container .dayble-desc-align-center-left .dayble-event-inner .dayble-event-desc {
+    text-align: left !important;
+}
+
+/* Day and 3 Day view overrides need the same specificity as agenda/all-day rules. */
+.dayble-day-styling.dayble-title-align-left .dayble-event-inner {
+    align-items: flex-start !important;
+}
+
+.dayble-day-styling.dayble-title-align-center .dayble-event-inner {
+    align-items: center !important;
+}
+
+.dayble-day-styling.dayble-title-align-right .dayble-event-inner {
+    align-items: flex-end !important;
+}
+
+.dayble-day-styling.dayble-title-align-center-left .dayble-event-inner {
+    align-items: center !important;
+}
+
+.dayble-day-styling:not(.dayble-focus-event-abs).dayble-title-align-left .dayble-event-inner {
+    justify-content: flex-start !important;
+}
+
+.dayble-day-styling:not(.dayble-focus-event-abs).dayble-title-align-center .dayble-event-inner {
+    justify-content: center !important;
+}
+
+.dayble-day-styling:not(.dayble-focus-event-abs).dayble-title-align-right .dayble-event-inner {
+    justify-content: flex-end !important;
+}
+
+.dayble-day-styling:not(.dayble-focus-event-abs).dayble-title-align-center-left .dayble-event-inner {
+    justify-content: center !important;
+}
+
+.dayble-day-styling.dayble-title-align-left .dayble-event-inner .dayble-event-title-container {
+    justify-content: flex-start !important;
+}
+
+.dayble-day-styling.dayble-title-align-center .dayble-event-inner .dayble-event-title-container {
+    justify-content: center !important;
+}
+
+.dayble-day-styling.dayble-title-align-right .dayble-event-inner .dayble-event-title-container {
+    justify-content: flex-end !important;
+}
+
+.dayble-day-styling.dayble-title-align-center-left .dayble-event-inner .dayble-event-title-container {
+    justify-content: center !important;
+}
+
+.dayble-day-styling.dayble-title-align-left .dayble-event-inner .dayble-event-title {
+    text-align: left !important;
+}
+
+.dayble-day-styling.dayble-title-align-center .dayble-event-inner .dayble-event-title {
+    text-align: center !important;
+}
+
+.dayble-day-styling.dayble-title-align-right .dayble-event-inner .dayble-event-title {
+    text-align: right !important;
+}
+
+.dayble-day-styling.dayble-title-align-center-left .dayble-event-inner .dayble-event-title {
+    text-align: left !important;
+}
+
+.dayble-day-styling.dayble-desc-align-left .dayble-event-inner .dayble-event-desc {
+    text-align: left !important;
+}
+
+.dayble-day-styling.dayble-desc-align-center .dayble-event-inner .dayble-event-desc {
+    text-align: center !important;
+}
+
+.dayble-day-styling.dayble-desc-align-right .dayble-event-inner .dayble-event-desc {
+    text-align: right !important;
+}
+
+.dayble-day-styling.dayble-desc-align-center-left .dayble-event-inner .dayble-event-desc {
+    text-align: left !important;
+}
+
+/* Week styling overrides: keep these specific enough for the week-mode layout rules. */
+.dayble-week-mode .dayble-week-styling.dayble-title-align-left .dayble-event-inner {
+    align-items: flex-start !important;
+}
+
+.dayble-week-mode .dayble-week-styling.dayble-title-align-center .dayble-event-inner {
+    align-items: center !important;
+}
+
+.dayble-week-mode .dayble-week-styling.dayble-title-align-right .dayble-event-inner {
+    align-items: flex-end !important;
+}
+
+.dayble-week-mode .dayble-week-styling.dayble-title-align-center-left .dayble-event-inner {
+    align-items: center !important;
+}
+
+.dayble-week-styling.dayble-title-align-left .dayble-event-inner .dayble-event-title-container {
+    justify-content: flex-start !important;
+}
+
+.dayble-week-styling.dayble-title-align-center .dayble-event-inner .dayble-event-title-container {
+    justify-content: center !important;
+}
+
+.dayble-week-styling.dayble-title-align-right .dayble-event-inner .dayble-event-title-container {
+    justify-content: flex-end !important;
+}
+
+.dayble-week-styling.dayble-title-align-center-left .dayble-event-inner .dayble-event-title-container {
+    justify-content: center !important;
+}
+
+.dayble-week-styling.dayble-title-align-left .dayble-event-inner .dayble-event-title {
+    text-align: left !important;
+}
+
+.dayble-week-styling.dayble-title-align-center .dayble-event-inner .dayble-event-title {
+    text-align: center !important;
+}
+
+.dayble-week-styling.dayble-title-align-right .dayble-event-inner .dayble-event-title {
+    text-align: right !important;
+}
+
+.dayble-week-styling.dayble-title-align-center-left .dayble-event-inner .dayble-event-title {
+    text-align: left !important;
+}
+
+.dayble-week-styling.dayble-desc-align-left .dayble-event-inner .dayble-event-desc {
+    text-align: left !important;
+}
+
+.dayble-week-styling.dayble-desc-align-center .dayble-event-inner .dayble-event-desc {
+    text-align: center !important;
+}
+
+.dayble-week-styling.dayble-desc-align-right .dayble-event-inner .dayble-event-desc {
+    text-align: right !important;
+}
+
+.dayble-week-styling.dayble-desc-align-center-left .dayble-event-inner .dayble-event-desc {
+    text-align: left !important;
+}
+
 /* Duration based styling for day mode (15 min) */
 .dayble-focus-scroll .dayble-event.min15,
 .dayble-focus-scroll .dayble-event.min5,
@@ -3623,19 +4099,25 @@ body .act-tabs-container button.act-tab-button:focus-visible {
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
-    width: 14px !important; /* Reset to 14px as requested earlier */
-    height: 14px !important;
+    width: calc(var(--dayble-event-icon-size, 16px) * 0.875) !important;
+    height: calc(var(--dayble-event-icon-size, 16px) * 0.875) !important;
 }
 
 .dayble-focus-scroll .dayble-event.min5 .dayble-event-icon,
 .dayble-focus-scroll .dayble-event.min10 .dayble-event-icon {
-    width: 12px !important;
-    height: 12px !important;
+    width: calc(var(--dayble-event-icon-size, 16px) * 0.75) !important;
+    height: calc(var(--dayble-event-icon-size, 16px) * 0.75) !important;
 }
 
 .dayble-focus-scroll .dayble-event.min15 .dayble-event-icon svg {
-    width: 14px !important;
-    height: 14px !important;
+    width: calc(var(--dayble-event-icon-size, 16px) * 0.875) !important;
+    height: calc(var(--dayble-event-icon-size, 16px) * 0.875) !important;
+}
+
+.dayble-focus-scroll .dayble-event.min5 .dayble-event-icon svg,
+.dayble-focus-scroll .dayble-event.min10 .dayble-event-icon svg {
+    width: calc(var(--dayble-event-icon-size, 16px) * 0.75) !important;
+    height: calc(var(--dayble-event-icon-size, 16px) * 0.75) !important;
 }
 
 .dayble-focus-scroll .dayble-event.min15 .dayble-event-inner {
@@ -3762,8 +4244,6 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 /* 3 day refinement */
 .dayble-footer-day-mode { border: none !important; }
 .dayble-3day-mode .dayble-footer-day-mode { border: none !important; }
-.dayble-3day-container.dayble-modal-column.dayble-modal-full-height { border: 3px solid var(--background-modifier-border) !important; padding-bottom: 3px; }
-.dayble-3day-mode .dayble-focus-scroll { border: none !important; border-top: 3px solid var(--background-modifier-border) !important; border-bottom: 3px solid var(--background-modifier-border) !important; }
 .dayble-day-mode .dayble-footer-day-mode { border: none !important; margin: 0 !important; padding: 8px 0 !important; }
 .dayble-3day-header-spacer { background-color: var(--background-secondary) !important; border: none; }
 
@@ -3855,8 +4335,6 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 .dayble-icon-picker-footer {
    margin-top: 10px;
 }
-
-.dayble-focus-scroll.dayble-no-all-day-margin { margin-top: 6px; }
 
 
 
@@ -4099,27 +4577,50 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 }
 
 .dayble-duration-presets-desc {
-    margin: 0 0 var(--size-4-4) 0;
-    opacity: 0.7;
+    margin: 0 0 var(--size-4-3) 0;
+    color: var(--text-muted);
     font-size: var(--font-ui-small);
 }
 
-.dayble-duration-presets-wrapper {
+.dayble-duration-presets-add {
     display: flex;
-    flex-direction: column;
+    flex-wrap: wrap;
+    align-items: center;
     gap: var(--size-4-2);
-    max-height: 340px;
-    overflow: hidden;
-    margin-bottom: var(--size-4-4);
+    margin-bottom: var(--size-4-3);
+}
+
+.dayble-duration-presets-add-input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.dayble-duration-presets-hint {
+    flex: 1 1 100%;
+    min-height: var(--line-height-normal);
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+}
+
+.dayble-duration-presets-hint.is-invalid {
+    color: var(--text-error);
 }
 
 .dayble-duration-presets-list {
     display: flex;
     flex-direction: column;
-    gap: var(--size-4-2);
+    gap: var(--size-2-2);
+    max-height: 45vh;
     overflow-y: auto;
-    flex: 1;
-    min-height: 0;
+    margin-bottom: var(--size-4-4);
+    padding-right: var(--size-2-1);
+}
+
+.dayble-duration-presets-empty {
+    padding: var(--size-4-4);
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+    text-align: center;
 }
 
 .dayble-duration-presets-row {
@@ -4129,18 +4630,8 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 }
 
 .dayble-duration-presets-row .dayble-duration-presets-value {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
-}
-
-.dayble-duration-presets-row > .dayble-btn:last-child {
-    /* Pin the row's action button (Delete / Add) to the right end of the row */
-    margin-left: auto;
-}
-
-/* Give the pinned Add row a solid background; flex flow keeps it at the bottom */
-.dayble-duration-presets-add-row {
-    background: var(--background-primary);
 }
 
 /* ===== Command visibility modal ===== */
