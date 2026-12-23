@@ -594,7 +594,11 @@ export default class EventModal extends Modal {
         const ok = rightButtons.createEl('button', { cls: 'dayble-btn dayble-save mod-cta' });
         ok.addClass('db-btn');
         ok.textContent = 'Save event';
+        let isSaving = false;
         const handleSave = async () => {
+            if (isSaving) return;
+            isSaving = true;
+            ok.disabled = true;
             const payload: Partial<DaybleEvent> = {
                 title: titleInput.value,
                 description: descInput.value,
@@ -669,6 +673,8 @@ export default class EventModal extends Modal {
                 await this.onSubmit(payload);
                 this.close();
             } catch (e) { /* intentional */
+                isSaving = false;
+                ok.disabled = false;
                 new Notice('Error saving event: ' + (e instanceof Error ? e.message : String(e)));
             }
         };

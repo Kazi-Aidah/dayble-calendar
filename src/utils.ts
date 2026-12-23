@@ -1,4 +1,4 @@
-import { App, TFile, getIconIds, normalizePath, sanitizeHTMLToDom } from 'obsidian';
+import { App, TFile, getIconIds, normalizePath, sanitizeHTMLToDom, moment } from 'obsidian';
 
 declare const globalThis: { activeWindow?: Window; activeDocument?: Document };
 
@@ -209,6 +209,33 @@ export function diffDaysBetween(a: string, b: string): number {
     const dateB = parseDateString(b);
     if (!dateA || !dateB) return 0;
     return Math.round((dateA.getTime() - dateB.getTime()) / 86400000);
+}
+
+/**
+ * Format an event's stored time range ("HH:mm-HH:mm") using a Moment.js format.
+ * The default "h:mma" omits ":00" for whole hours, e.g. "3pm - 6:30pm".
+ */
+export function formatEventTimeRange(time: string | undefined, format?: string): string {
+    if (!time) return '';
+    const fmt = (format || '').trim() || 'h:mma';
+    const formatOne = (raw: string): string => {
+        const trimmed = raw.trim();
+        if (!trimmed) return '';
+        const [h, m] = trimmed.split(':').map(Number);
+        if (Number.isNaN(h)) return '';
+        const minutes = Number.isNaN(m) ? 0 : m;
+        const timeMoment = moment().hour(h).minute(minutes).second(0);
+        let out = timeMoment.format(fmt);
+        if (fmt === 'h:mma' && minutes === 0) {
+            out = out.replace(/:00(?=[^0-9]|$)/, '');
+        }
+        return out;
+    };
+    const parts = time.split('-');
+    const start = formatOne(parts[0] || '');
+    const end = parts[1] ? formatOne(parts[1]) : '';
+    if (start && end) return `${start} - ${end}`;
+    return start;
 }
 
 export function randomId(): string {

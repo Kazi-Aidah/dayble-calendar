@@ -225,7 +225,9 @@ export default class QuickAddEventModal extends Modal {
 
         cancelBtn.onclick = () => this.close();
 
+        let isSaving = false;
         const handleSave = async () => {
+            if (isSaving) return;
             const startTime = timeInput.getValue() ?? '00:00';
 
             const taskName = nameInput.value.trim();
@@ -235,60 +237,67 @@ export default class QuickAddEventModal extends Modal {
                 return;
             }
 
-            const durationMinutes = parseInt(selectEl.value, 10);
-            const [sh, sm] = startTime.split(':').map(Number);
-            const totalMinutes = sh * 60 + sm + durationMinutes;
-            const crossesNextDay = totalMinutes >= 24 * 60;
-            const endH = Math.floor(totalMinutes / 60) % 24;
-            const endM = totalMinutes % 60;
-            const endTime = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`;
+            isSaving = true;
+            saveBtn.disabled = true;
+            try {
+                const durationMinutes = parseInt(selectEl.value, 10);
+                const [sh, sm] = startTime.split(':').map(Number);
+                const totalMinutes = sh * 60 + sm + durationMinutes;
+                const crossesNextDay = totalMinutes >= 24 * 60;
+                const endH = Math.floor(totalMinutes / 60) % 24;
+                const endM = totalMinutes % 60;
+                const endTime = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`;
 
-            const nextDay = moment(targetDate).add(1, 'day').format('YYYY-MM-DD');
+                const nextDay = moment(targetDate).add(1, 'day').format('YYYY-MM-DD');
 
-            const ev: DaybleEvent = {
-                id: randomId(),
-                title: taskName,
-                date: crossesNextDay ? undefined : targetDate,
-                startDate: targetDate,
-                endDate: crossesNextDay ? nextDay : targetDate,
-                time: `${startTime}-${endTime}`,
-            };
-            // Pin whenever a pinned-only view filter is active, otherwise the event saves
-            // correctly but is filtered out of month/week/agenda rendering.
-            if (this.opts.pinned || this.plugin.newEventsDefaultPinned()) ev.pinned = true;
+                const ev: DaybleEvent = {
+                    id: randomId(),
+                    title: taskName,
+                    date: crossesNextDay ? undefined : targetDate,
+                    startDate: targetDate,
+                    endDate: crossesNextDay ? nextDay : targetDate,
+                    time: `${startTime}-${endTime}`,
+                };
+                // Pin whenever a pinned-only view filter is active, otherwise the event saves
+                // correctly but is filtered out of month/week/agenda rendering.
+                if (this.opts.pinned || this.plugin.newEventsDefaultPinned()) ev.pinned = true;
 
-            const folder = this.plugin.settings.entriesFolder?.trim();
-            if (!folder) {
-                new StorageFolderNotSetModal(this.app).open();
-                return;
-            }
-            try { await this.app.vault.adapter.stat(folder); }
-            catch {
-                new StorageFolderNotSetModal(this.app).open();
-                return;
-            }
+                const folder = this.plugin.settings.entriesFolder?.trim();
+                if (!folder) {
+                    new StorageFolderNotSetModal(this.app).open();
+                    return;
+                }
+                try { await this.app.vault.adapter.stat(folder); }
+                catch {
+                    new StorageFolderNotSetModal(this.app).open();
+                    return;
+                }
 
-            // Save the event
-            const leaves = this.app.workspace.getLeavesOfType('dayble-calendar-view');
-            if (leaves.length) {
-                const view = leaves[0].view as DaybleCalendarView;
-                if (view && typeof view.events !== 'undefined') {
-                    view.events.push(ev);
-                    if (typeof view.saveAllEntries === 'function') {
-                        await view.saveAllEntries();
-                    }
-                    if (typeof view.render === 'function') {
-                        await view.render();
-                    }
-                    if (view.currentTodayModal) {
-                        view.currentTodayModal.events = view.events;
-                        void view.currentTodayModal.onOpen();
+                // Save the event
+                const leaves = this.app.workspace.getLeavesOfType('dayble-calendar-view');
+                if (leaves.length) {
+                    const view = leaves[0].view as DaybleCalendarView;
+                    if (view && typeof view.events !== 'undefined') {
+                        view.events.push(ev);
+                        if (typeof view.saveAllEntries === 'function') {
+                            await view.saveAllEntries();
+                        }
+                        if (typeof view.render === 'function') {
+                            await view.render();
+                        }
+                        if (view.currentTodayModal) {
+                            view.currentTodayModal.events = view.events;
+                            void view.currentTodayModal.onOpen();
+                        }
                     }
                 }
-            }
 
-            new Notice(`Event "${taskName}" added for ${isToday ? 'today' : dateLabel}`);
-            this.close();
+                new Notice(`Event "${taskName}" added for ${isToday ? 'today' : dateLabel}`);
+                this.close();
+            } finally {
+                isSaving = false;
+                saveBtn.disabled = false;
+            }
         };
 
         saveBtn.onclick = () => void handleSave();

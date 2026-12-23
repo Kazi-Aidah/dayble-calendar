@@ -1,5 +1,5 @@
 import { Plugin, WorkspaceLeaf, Notice, TFile, requestUrl, moment, normalizePath } from 'obsidian';
-import type { DaybleSettings } from './types';
+import type { DaybleEvent, DaybleSettings } from './types';
 import { DEFAULT_SETTINGS } from './types';
 import { VIEW_TYPE, SETTINGS_VIEW_TYPE } from './constants';
 import { chooseTextColor } from './utils';
@@ -10,10 +10,25 @@ import EventStyleSettingsModal from './settings/EventStyleSettingsModal';
 import PromptSearchModal from './modals/PromptSearchModal';
 import QuickAddEventModal from './modals/QuickAddEventModal';
 
+export interface PrefetchedEntriesFile {
+    events: DaybleEvent[];
+    weeklyNotes: Record<string, string>;
+    holder?: DaybleEvent[];
+}
+
+export interface PrefetchedEntries {
+    folder: string;
+    files: Map<string, PrefetchedEntriesFile>;
+    holder: DaybleEvent[] | null;
+}
+
 export default class DaybleCalendarPlugin extends Plugin {
     settings: DaybleSettings;
     // Session-only peek: shows completed events while completeBehavior stays 'hide' :: showCompletedEvents
     showCompletedEvents = false;
+    private pendingHomepageLeaves = new WeakSet<WorkspaceLeaf>();
+    private entriesCache?: PrefetchedEntries;
+    private entriesPrefetch?: { folder: string; promise: Promise<PrefetchedEntries | null> };
 
     getTimeFormat(): '12h' | '24h' {
         const setting = this.settings.timeFormat;
@@ -88,8 +103,84 @@ export default class DaybleCalendarPlugin extends Plugin {
         return normalizePath(`${folder}/${filename}`);
     }
 
+    /** Start reading calendar entries before a view is opened so spawn is instant. */
+    prefetchEntries(): Promise<PrefetchedEntries | null> {
+        const folder = this.settings.entriesFolder?.trim() || '';
+        if (!folder) return Promise.resolve(null);
+        if (this.entriesCache?.folder === folder) return Promise.resolve(this.entriesCache);
+        if (this.entriesPrefetch?.folder === folder) return this.entriesPrefetch.promise;
+
+        const promise = this.readEntriesPrefetch(folder).then(data => {
+            if (data && this.entriesPrefetch?.promise === promise) this.entriesCache = data;
+            return data;
+        });
+        this.entriesPrefetch = { folder, promise };
+        return promise;
+    }
+
+    async getPrefetchedEntries(): Promise<PrefetchedEntries | null> {
+        const folder = this.settings.entriesFolder?.trim() || '';
+        if (!folder) return null;
+        if (this.entriesCache?.folder === folder) return this.entriesCache;
+        const prefetch = this.entriesPrefetch;
+        if (prefetch?.folder === folder) return prefetch.promise;
+        return null;
+    }
+
+    invalidateEntriesCache(): void {
+        this.entriesCache = undefined;
+        this.entriesPrefetch = undefined;
+    }
+
+    private async readEntriesPrefetch(folder: string): Promise<PrefetchedEntries | null> {
+        const holderPromise = (async () => {
+            try {
+                const holderFile = this.getDataFilePath('holder.json');
+                const hjson = await this.app.vault.adapter.read(holderFile);
+                const hdata = JSON.parse(hjson);
+                return Array.isArray(hdata?.holder) ? hdata.holder as DaybleEvent[] : null;
+            } catch {
+                return null;
+            }
+        })();
+
+        let listedFiles: string[];
+        try {
+            const listed = await this.app.vault.adapter.list(folder);
+            listedFiles = listed.files
+                .map(fp => fp.split('/').pop() || '')
+                .filter(base => /^\d{4}[A-Za-z]+\.json$/.test(base));
+        } catch {
+            return null;
+        }
+
+        const holder = await holderPromise;
+        const results = await Promise.all(listedFiles.map(async filename => {
+            try {
+                const json = await this.app.vault.adapter.read(this.getDataFilePath(filename));
+                const data = JSON.parse(json) as { events?: DaybleEvent[]; holder?: DaybleEvent[]; weeklyNotes?: Record<string, string> };
+                return { filename, data };
+            } catch {
+                return null;
+            }
+        }));
+
+        const files = new Map<string, PrefetchedEntriesFile>();
+        for (const result of results) {
+            if (!result) continue;
+            const { filename, data } = result;
+            files.set(filename, {
+                events: Array.isArray(data.events) ? data.events : [],
+                weeklyNotes: data.weeklyNotes || {},
+                holder: Array.isArray(data.holder) ? data.holder : undefined
+            });
+        }
+        return { folder, files, holder };
+    }
+
     async onStorageFolderChange(newFolder: string) {
         this.settings.entriesFolder = newFolder;
+        this.invalidateEntriesCache();
         await this.saveSettings();
         await this.ensureEntriesFolder();
 
@@ -125,6 +216,7 @@ export default class DaybleCalendarPlugin extends Plugin {
         await this.loadSettings();
         this.reorderTriggersGlobally(); // Ensure triggers follow category order from start
         this.applyEventStyleVars();
+        void this.prefetchEntries();
 
         this.registerView(VIEW_TYPE, leaf => new DaybleCalendarView(leaf, this));
         this.registerView(SETTINGS_VIEW_TYPE, leaf => new DaybleSettingsView(leaf, this));
@@ -204,9 +296,10 @@ export default class DaybleCalendarPlugin extends Plugin {
             id: 'refresh-calendar',
             name: 'Refresh calendar',
             callback: async () => {
+                this.invalidateEntriesCache();
                 const view = this.getCalendarView();
                 if (view) {
-                    await view.loadAllEntries();
+                    await view.loadAllEntries(true);
                     try { await view.render(); } catch { /* intentional */ }
                 }
             }
@@ -315,8 +408,11 @@ export default class DaybleCalendarPlugin extends Plugin {
                     const viewType = leaf.view?.getViewType?.();
                     if (viewType === VIEW_TYPE) return;
                     const state = leaf.getViewState?.();
-                    if (state?.type === 'empty' && !state?.state?.file) {
-                        void this.replaceWithHomepage(leaf);
+                    if (state?.type === 'empty' && !state?.state?.file && !this.pendingHomepageLeaves.has(leaf)) {
+                        this.pendingHomepageLeaves.add(leaf);
+                        void this.replaceWithHomepage(leaf).finally(() => {
+                            this.pendingHomepageLeaves.delete(leaf);
+                        });
                     }
                 } catch { /* leaf state may not be accessible */ }
             })
@@ -339,6 +435,7 @@ export default class DaybleCalendarPlugin extends Plugin {
             '--event-horizontal-padding',
             '--dayble-complete-opacity',
             '--dayble-day-number-opacity',
+            '--dayble-day-header-justify',
             '--dayble-event-corner-shape',
             '--dayble-day-corner-shape'
         ];
@@ -384,9 +481,17 @@ export default class DaybleCalendarPlugin extends Plugin {
             migratedDayCellHeight = true;
         }
 
+        // Migration: past date behavior dropdown became separate show-image / hide-events toggles.
+        let migratedPastDateBehavior = false;
+        if (data && data.pastDateShowImage === undefined && data.pastDateHideEvents === undefined && typeof data.pastDateBehavior === 'string') {
+            this.settings.pastDateShowImage = data.pastDateBehavior === 'show-image';
+            this.settings.pastDateHideEvents = data.pastDateBehavior === 'hide-events';
+            migratedPastDateBehavior = true;
+        }
+
         await this.migrateSettings();
 
-        if (migratedCompleteDim || migratedDayCellHeight) {
+        if (migratedCompleteDim || migratedDayCellHeight || migratedPastDateBehavior) {
             await this.saveSettings();
         }
     }
@@ -484,6 +589,8 @@ export default class DaybleCalendarPlugin extends Plugin {
         root.style.setProperty('--event-horizontal-padding', `${this.settings.eventHorizontalPadding ?? 12}px`);
         root.style.setProperty('--dayble-complete-opacity', String(this.settings.completeOpacity ?? 1));
         root.style.setProperty('--dayble-day-number-opacity', String(this.settings.dayNumberOpacity ?? 1));
+        const dateAlign = this.settings.dayNumberAlign ?? 'left';
+        root.style.setProperty('--dayble-day-header-justify', dateAlign === 'center' ? 'center' : dateAlign === 'right' ? 'flex-end' : 'flex-start');
         root.style.setProperty('--dayble-event-corner-shape', this.settings.eventShape ?? 'round');
         root.style.setProperty('--dayble-day-corner-shape', this.settings.dayCellShape ?? 'round');
     }

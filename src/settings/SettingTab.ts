@@ -1,7 +1,7 @@
 import { App, PluginSettingTab, Setting, SliderComponent, Notice, setIcon, TFolder, Vault, DataAdapter, moment } from 'obsidian';
 import type { DaybleSettings, EventCategory } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
-import { chooseTextColor, randomId, addTouchDragListeners } from '../utils';
+import { chooseTextColor, randomId, addTouchDragListeners, formatEventTimeRange } from '../utils';
 import { VIEW_TYPE } from '../constants';
 import ChangelogModal from '../modals/ChangelogModal';
 import ConfirmModal from '../modals/ConfirmModal';
@@ -756,6 +756,57 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         // new Setting(containerEl).setName('Day mode').setHeading();
 
+        const defaultEventTimeFormat = DEFAULT_SETTINGS.eventTimeFormat || 'h:mma';
+        const timeFormatExample = (format: string) =>
+            formatEventTimeRange('15:00-18:30', format || defaultEventTimeFormat);
+
+        const showTimeDescSetting = new Setting(containerEl)
+            .setName('Show time as description')
+            .setDesc('Display event times as description.');
+        showTimeDescSetting.addToggle(t => {
+            t.setValue(this.plugin.settings.showEventTimeAsDescription ?? false)
+                .onChange(async v => {
+                    this.plugin.settings.showEventTimeAsDescription = v;
+                    await this.plugin.saveSettings();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+        });
+
+        const eventTimeFormatSetting = new Setting(containerEl)
+            .setName('Time as description format');
+        const updateEventTimeFormatDesc = (val: string) => {
+            eventTimeFormatSetting.descEl.empty();
+            eventTimeFormatSetting.descEl.createSpan({ text: 'Example: ' });
+            const span = eventTimeFormatSetting.descEl.createSpan({
+                text: timeFormatExample(val)
+            });
+            span.setCssStyles({ fontWeight: 'bold', color: 'var(--color-accent)' });
+        };
+        updateEventTimeFormatDesc(this.plugin.settings.eventTimeFormat || defaultEventTimeFormat);
+        eventTimeFormatSetting.addText(t => {
+            t.setValue(this.plugin.settings.eventTimeFormat || defaultEventTimeFormat)
+                .setPlaceholder(defaultEventTimeFormat)
+                .onChange(async v => {
+                    this.plugin.settings.eventTimeFormat = v;
+                    await this.plugin.saveSettings();
+                    updateEventTimeFormatDesc(v);
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+        })
+        .addExtraButton(b => {
+            b.setIcon('reset')
+                .setTooltip('Reset to default')
+                .onClick(async () => {
+                    this.plugin.settings.eventTimeFormat = defaultEventTimeFormat;
+                    await this.plugin.saveSettings();
+                    this.display();
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+        });
+
         new Setting(containerEl).setName('Context menu').setHeading();
 
         new Setting(containerEl)
@@ -996,8 +1047,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
             });
 
         new Setting(containerEl)
-            .setName('Open daily note on date click')
-            .setDesc('Open daily note when clicking a date.')
+            .setName('Open Daily Notes on date click')
+            .setDesc('Open a Daily Notes note when clicking a date.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.openDailyNoteOnDateClick ?? true)
                     .onChange(async v => {
@@ -1306,7 +1357,9 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     '3-day dates',
                     'Day title',
                     'Agenda title',
-                    'Agenda dates'
+                    'Agenda dates',
+                    'Show time as description',
+                    'Time as description format'
                 ]
             },
             {
@@ -1346,7 +1399,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
                         heading: 'Other',
                         settings: [
                             'Show copy text option',
-                            'Open daily note on date click',
+                            'Open Daily Notes on date click',
                             'Disable touch support',
                             'Copy calendar as Markdown',
                             'Save view as image',
@@ -1839,6 +1892,22 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         new Setting(containerEl).setName('Date').setHeading();
 
+        new Setting(containerEl)
+            .setName('Date alignment')
+            .setDesc('Alignment of day numbers in day cells.')
+            .addDropdown(d => {
+                d.addOption('left', 'Left')
+                    .addOption('center', 'Center')
+                    .addOption('right', 'Right')
+                    .setValue(this.plugin.settings.dayNumberAlign ?? 'left')
+                    .onChange(async v => {
+                        this.plugin.settings.dayNumberAlign = v as 'left' | 'center' | 'right';
+                        await this.plugin.saveSettings();
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            });
+
         addSliderWithReset(
             'Day number opacity',
             'Day number opacity (0-1).',
@@ -2208,15 +2277,12 @@ export default class DaybleSettingTab extends PluginSettingTab {
         new Setting(containerEl).setName('Past dates').setHeading();
 
         new Setting(containerEl)
-            .setName('Past date behavior')
-            .setDesc('How past dates appear.')
-            .addDropdown(d => {
-                d.addOption('none', 'No special behavior')
-                    .addOption('hide-events', 'Hide events')
-                    .addOption('show-image', 'Show an image')
-                    .setValue(this.plugin.settings.pastDateBehavior ?? 'none')
+            .setName('Hide events')
+            .setDesc('Hide events in past date cells.')
+            .addToggle(t => {
+                t.setValue(this.plugin.settings.pastDateHideEvents ?? false)
                     .onChange(async v => {
-                        this.plugin.settings.pastDateBehavior = v as 'none' | 'hide-events' | 'show-image';
+                        this.plugin.settings.pastDateHideEvents = v;
                         await this.plugin.saveSettings();
                         const view = this.plugin.getCalendarView();
                         await view?.render();
@@ -2230,7 +2296,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 d.addOption('months', 'Month view only')
                     .addOption('weeks', 'Week view only')
                     .addOption('both', 'Both month and week views')
-                    .setValue(this.plugin.settings.pastDateScope ?? 'both')
+                    .setValue(this.plugin.settings.pastDateScope ?? 'months')
                     .onChange(async v => {
                         this.plugin.settings.pastDateScope = v as 'months' | 'weeks' | 'both';
                         await this.plugin.saveSettings();
@@ -2252,6 +2318,98 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 await view?.render();
             }
         );
+
+        const showImageHeading = new Setting(containerEl).setName('Show an image').setHeading();
+        showImageHeading.settingEl.addClass('dayble-subsection-heading');
+
+        new Setting(containerEl)
+            .setName('Show an image')
+            .setDesc('Show an image in past date cells.')
+            .addToggle(t => {
+                t.setValue(this.plugin.settings.pastDateShowImage ?? false)
+                    .onChange(async v => {
+                        this.plugin.settings.pastDateShowImage = v;
+                        await this.plugin.saveSettings();
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            });
+
+        new Setting(containerEl)
+            .setName('Daily Notes image property')
+            .setDesc('Frontmatter property in Daily Notes containing an image.')
+            .addText(t => {
+                t.setPlaceholder('e.g. image');
+                t.setValue(this.plugin.settings.pastDateImageProperty ?? '');
+                t.onChange(v => {
+                    this.plugin.settings.pastDateImageProperty = v.trim();
+                    void this.plugin.saveSettings().then(async () => {
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+                });
+            });
+
+        new Setting(containerEl)
+            .setName('Past date image placement')
+            .setDesc('Where the image appears in the day cell.')
+            .addDropdown(d => {
+                d.addOption('inline-top', 'Inline (above date)')
+                    .addOption('inline', 'Inline (under date)')
+                    .addOption('top-left', 'Top left overlay')
+                    .addOption('top-right', 'Top right overlay')
+                    .addOption('bottom-left', 'Bottom left overlay')
+                    .addOption('bottom-right', 'Bottom right overlay')
+                    .setValue(this.plugin.settings.pastDateImagePlacement ?? 'inline')
+                    .onChange(async v => {
+                        this.plugin.settings.pastDateImagePlacement = v as NonNullable<DaybleSettings['pastDateImagePlacement']>;
+                        await this.plugin.saveSettings();
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            });
+
+        new Setting(containerEl)
+            .setName('Past date image fit')
+            .setDesc('Cover crops the image to the max height; Contain scales the whole image to fit.')
+            .addDropdown(d => {
+                d.addOption('cover', 'Cover (crop to height)')
+                    .addOption('contain', 'Contain (fit whole image)')
+                    .setValue(this.plugin.settings.pastDateImageFit ?? 'cover')
+                    .onChange(async v => {
+                        this.plugin.settings.pastDateImageFit = v as 'cover' | 'contain';
+                        await this.plugin.saveSettings();
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            });
+
+        addSliderWithReset(
+            'Past date image max height',
+            'Maximum height of past date images.',
+            [20, 400, 4],
+            typeof this.plugin.settings.pastDateImageMaxHeight === 'number' ? this.plugin.settings.pastDateImageMaxHeight : (DEFAULT_SETTINGS.pastDateImageMaxHeight ?? 80),
+            DEFAULT_SETTINGS.pastDateImageMaxHeight ?? 80,
+            async v => {
+                this.plugin.settings.pastDateImageMaxHeight = v;
+                await this.plugin.saveSettings();
+                const view = this.plugin.getCalendarView();
+                await view?.render();
+            }
+        );
+
+        new Setting(containerEl)
+            .setName('Show add image button')
+            .setDesc('Show the button for adding an image when none is set.')
+            .addToggle(t => {
+                t.setValue(this.plugin.settings.pastDateShowAddButton ?? true)
+                    .onChange(async v => {
+                        this.plugin.settings.pastDateShowAddButton = v;
+                        await this.plugin.saveSettings();
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            });
 
         const resetViewOverrides = (scope: 'day' | 'week' | 'agenda' | 'all') => {
             const s = this.plugin.settings;
@@ -2507,7 +2665,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
             while (details.nextElementSibling) {
                 const next = details.nextElementSibling as HTMLElement;
                 if (
-                    next.classList.contains('setting-item-heading')
+                    (next.classList.contains('setting-item-heading') && !next.classList.contains('dayble-subsection-heading'))
                     || next.classList.contains('dayble-styling-overrides')
                     || next.classList.contains('dayble-appearance-section')
                 ) {

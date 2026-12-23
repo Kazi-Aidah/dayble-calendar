@@ -5,7 +5,7 @@ import type { DaybleEvent, EventRecurrence, DaybleSettings } from './types';
 import { DEFAULT_SETTINGS } from './types';
 import { VIEW_TYPE, CALENDAR_VIEWS, timeToMinutes } from './constants';
 import { matchesRecurrence as matchRecurrence } from './recurrence';
-import { chooseTextColor, hexToRgba, renderMarkdown, resolveNoteFile, randomId, baseIdOf, parseDateString, formatDateString, addDaysToDateString, diffDaysBetween } from './utils';
+import { chooseTextColor, hexToRgba, renderMarkdown, resolveNoteFile, formatEventTimeRange, randomId, baseIdOf, parseDateString, formatDateString, addDaysToDateString, diffDaysBetween } from './utils';
 import PromptSearchModal from './modals/PromptSearchModal';
 import ImageSuggestModal from './modals/ImageSuggestModal';
 import StorageFolderNotSetModal from './modals/StorageFolderNotSetModal';
@@ -70,6 +70,7 @@ export default class DaybleCalendarView extends ItemView {
     _boundWeeklyNotesMouseUp?: (e: MouseEvent) => void;
     _dragBeforeHeights?: Map<string, number>;
     _dragElHeight?: number;
+    loadingBarEl?: HTMLElement;
 
     constructor(leaf: WorkspaceLeaf, plugin: DaybleCalendarPlugin) {
         super(leaf);
@@ -285,6 +286,8 @@ export default class DaybleCalendarView extends ItemView {
     }
 
     async onOpen() {
+        // Start disk reads alongside DOM construction so the view can appear right away.
+        const loadEntriesPromise = this.loadAllEntries();
         // Debounced and tied to this view's lifecycle (auto-removed when the view closes).
         this.registerEvent(this.app.workspace.on('resize', () => {
             if (this._resizeTimeout !== undefined) window.clearTimeout(this._resizeTimeout);
@@ -300,6 +303,7 @@ export default class DaybleCalendarView extends ItemView {
             '--day-cell-padding-vertical': `${this.plugin.settings.dayCellPaddingVertical ?? this.plugin.settings.dayCellPadding ?? 8}px`,
             '--day-cell-padding-horizontal': `${this.plugin.settings.dayCellPaddingHorizontal ?? this.plugin.settings.dayCellPadding ?? 8}px`,
             '--dayble-cell-height': `${this.getDayCellHeight()}px`,
+            '--dayble-past-date-image-max-height': `${this.plugin.settings.pastDateImageMaxHeight ?? 80}px`,
             '--event-vertical-padding': `${this.plugin.settings.eventVerticalPadding ?? 8}px`,
             '--event-horizontal-padding': `${this.plugin.settings.eventHorizontalPadding ?? 12}px`
         });
@@ -606,8 +610,14 @@ export default class DaybleCalendarView extends ItemView {
 
         this.weekHeaderEl = this.calendarEl.createDiv({ cls: 'dayble-weekdays' });
         this.gridEl = this.calendarEl.createDiv({ cls: 'dayble-grid' });
-        await this.loadAllEntries();
-        void this.render();
+        this.loadingBarEl = this.calendarEl.createDiv({ cls: 'dayble-loading-bar' });
+        void loadEntriesPromise.then(() => {
+            if (!this.gridEl?.isConnected) return;
+            void this.render();
+        }).catch(() => { /* failed loads leave the view empty */ }).finally(() => {
+            this.loadingBarEl?.remove();
+            this.loadingBarEl = undefined;
+        });
     }
 
     async onClose() {
@@ -711,46 +721,82 @@ export default class DaybleCalendarView extends ItemView {
     /** Last-seen payload per monthly file, so saves rewrite only changed files. */
     _monthFileSnapshot: Map<string, string> = new Map();
 
-    async loadAllEntries() {
+    async loadAllEntries(forceDisk = false) {
         const files = this.getRequiredFiles();
         this.events = [];
         this.holderEvents = [];
         this.weeklyNotes = {};
 
-        // Multi-day events are stored by start month and recurring series by
-        // anchor month, so read every monthly file: otherwise spans into other
-        // months (and repeats anchored earlier) never reach the visible views.
-        try {
-            const folder = this.plugin.settings.entriesFolder?.trim();
-            if (folder) {
-                const listed = await this.app.vault.adapter.list(folder);
-                for (const fp of listed.files) {
-                    const base = fp.split('/').pop() || '';
-                    if (/^\d{4}[A-Za-z]+\.json$/.test(base)) files.add(base);
-                }
-            }
-        } catch { /* fall back to the required files */ }
-        this.loadedMonthFiles = new Set(files);
-        
         const currentFile = this.getMonthDataFilePath().split('/').pop();
-
-        let holderFromGlobal: DaybleEvent[] | null = null;
-        try {
-            const holderFile = this.plugin.getDataFilePath('holder.json');
-            const hjson = await this.app.vault.adapter.read(holderFile);
-            const hdata = JSON.parse(hjson);
-            if (Array.isArray(hdata?.holder)) {
-                holderFromGlobal = hdata.holder;
-            }
-        } catch { /* intentional */ }
-
+        const prefetched = forceDisk ? null : await this.plugin.getPrefetchedEntries();
         const holderAggregate: DaybleEvent[] = [];
         const rawByFile = new Map<string, { events: DaybleEvent[]; weeklyNotes: Record<string, string> }>();
-        for (const filename of files) {
-            const file = this.plugin.getDataFilePath(filename);
-            try {
-                const json = await this.app.vault.adapter.read(file);
-                const data = JSON.parse(json) as { events: DaybleEvent[], holder: DaybleEvent[], weeklyNotes?: Record<string, string>, lastModified?: string };
+        let holderFromGlobal: DaybleEvent[] | null = null;
+
+        if (prefetched) {
+            this.loadedMonthFiles = new Set([...files, ...prefetched.files.keys()]);
+            holderFromGlobal = prefetched.holder;
+            for (const [filename, data] of prefetched.files) {
+                if (data.events.length) this.events.push(...data.events);
+                rawByFile.set(filename, {
+                    events: data.events,
+                    weeklyNotes: data.weeklyNotes,
+                });
+                if (!holderFromGlobal && data.holder) {
+                    holderAggregate.push(...data.holder);
+                }
+                if (filename === currentFile) {
+                    this.weeklyNotes = data.weeklyNotes;
+                }
+            }
+        } else {
+            // Discover files and read the global holder in parallel.
+            const holderPromise = (async () => {
+                try {
+                    const holderFile = this.plugin.getDataFilePath('holder.json');
+                    const hjson = await this.app.vault.adapter.read(holderFile);
+                    const hdata = JSON.parse(hjson);
+                    return Array.isArray(hdata?.holder) ? hdata.holder as DaybleEvent[] : null;
+                } catch {
+                    return null;
+                }
+            })();
+
+            // Multi-day events are stored by start month and recurring series by
+            // anchor month, so read every monthly file: otherwise spans into other
+            // months (and repeats anchored earlier) never reach the visible views.
+            const listPromise = (async () => {
+                try {
+                    const folder = this.plugin.settings.entriesFolder?.trim();
+                    if (!folder) return;
+                    const listed = await this.app.vault.adapter.list(folder);
+                    for (const fp of listed.files) {
+                        const base = fp.split('/').pop() || '';
+                        if (/^\d{4}[A-Za-z]+\.json$/.test(base)) files.add(base);
+                    }
+                } catch { /* fall back to the required files */ }
+            })();
+
+            const [, holder] = await Promise.all([listPromise, holderPromise]);
+            holderFromGlobal = holder;
+            const fileList = Array.from(files);
+            this.loadedMonthFiles = new Set(fileList);
+
+            // Read all monthly files concurrently, then merge in stable file order.
+            const fileResults = await Promise.all(fileList.map(async filename => {
+                const file = this.plugin.getDataFilePath(filename);
+                try {
+                    const json = await this.app.vault.adapter.read(file);
+                    const data = JSON.parse(json) as { events: DaybleEvent[], holder: DaybleEvent[], weeklyNotes?: Record<string, string>, lastModified?: string };
+                    return { filename, data };
+                } catch {
+                    return null;
+                }
+            }));
+
+            for (const result of fileResults) {
+                if (!result) continue;
+                const { filename, data } = result;
                 if (data.events) {
                     this.events.push(...data.events);
                 }
@@ -762,9 +808,9 @@ export default class DaybleCalendarView extends ItemView {
                     holderAggregate.push(...data.holder);
                 }
                 if (filename === currentFile) {
-                this.weeklyNotes = data.weeklyNotes || {};
+                    this.weeklyNotes = data.weeklyNotes || {};
+                }
             }
-        } catch { /* ignore */ }
         }
         
         const seen = new Set();
@@ -932,6 +978,7 @@ export default class DaybleCalendarView extends ItemView {
         } catch (error) {
             console.error(`Dayble Calendar: failed to save ${holderFile}`, error);
         }
+        this.plugin.invalidateEntriesCache();
     }
 
     focusToday() {
@@ -1046,6 +1093,7 @@ export default class DaybleCalendarView extends ItemView {
                 '--day-cell-padding-vertical': `${this.plugin.settings.dayCellPaddingVertical ?? this.plugin.settings.dayCellPadding ?? 8}px`,
                 '--day-cell-padding-horizontal': `${this.plugin.settings.dayCellPaddingHorizontal ?? this.plugin.settings.dayCellPadding ?? 8}px`,
                 '--dayble-cell-height': `${this.getDayCellHeight()}px`,
+                '--dayble-past-date-image-max-height': `${this.plugin.settings.pastDateImageMaxHeight ?? 80}px`,
                 '--event-vertical-padding': `${this.plugin.settings.eventVerticalPadding ?? 8}px`,
                 '--event-horizontal-padding': `${this.plugin.settings.eventHorizontalPadding ?? 12}px`
             });
@@ -1156,7 +1204,7 @@ export default class DaybleCalendarView extends ItemView {
                 dates.push(formatDateString(d));
             }
 
-            const hasDescription = ev.description && ev.description.trim().length > 0;
+            const hasDescription = this.getEventDescriptionText(ev).trim().length > 0;
             const iconPlacement = this.getEffectiveIconPlacement(isWeekView);
             const iconsHidden = iconPlacement === 'none' || iconPlacement === 'hidden';
             const isVerticalIcon = (iconPlacement === 'top' || iconPlacement === 'top-left' || iconPlacement === 'top-right' || 
@@ -1450,9 +1498,10 @@ export default class DaybleCalendarView extends ItemView {
             const todayStr = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
             const isToday = d.getDate() === t.getDate() && d.getMonth() === t.getMonth() && d.getFullYear() === t.getFullYear();
             const isPast = fullDate < todayStr;
-            const pastBehavior = this.plugin.settings.pastDateBehavior ?? 'none';
-            const pastScope = this.plugin.settings.pastDateScope ?? 'both';
-            const shouldApplyPastBehavior = isPast && pastBehavior !== 'none' && (pastScope === 'weeks' || pastScope === 'both');
+            const pastShowImage = this.plugin.settings.pastDateShowImage ?? false;
+            const pastHideEvents = this.plugin.settings.pastDateHideEvents ?? false;
+            const pastScope = this.plugin.settings.pastDateScope ?? 'months';
+            const shouldApplyPastBehavior = isPast && (pastShowImage || pastHideEvents) && (pastScope === 'weeks' || pastScope === 'both');
 
             // Always mark days that have already passed so they can be styled,
             // regardless of the "past date behavior" setting.
@@ -1478,64 +1527,10 @@ export default class DaybleCalendarView extends ItemView {
             // Create lane walls container for intelligent stacking
             container.createDiv({ cls: 'dayble-lane-walls' });
 
-            if (shouldApplyPastBehavior && pastBehavior === 'show-image') {
-                const images = this.plugin.settings.pastDateImages ?? {};
-                const imgPath = images[fullDate];
-                if (imgPath) {
-                    const imgWrapper = container.createDiv({ cls: 'dayble-past-date-image' });
-                    const img = imgWrapper.createEl('img');
-                    const file = this.app.vault.getFileByPath(imgPath);
-                    if (file) {
-                        img.src = this.app.vault.getResourcePath(file);
-                    }
-                    imgWrapper.oncontextmenu = (e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        const menu = new Menu();
-                        menu.addItem((item) => {
-                            item.setTitle('Change image').setIcon('image').onClick(() => {
-                                const modal = new ImageSuggestModal(this.app, async (newFile) => {
-                                    if (!this.plugin.settings.pastDateImages) {
-                                        this.plugin.settings.pastDateImages = {};
-                                    }
-                                    this.plugin.settings.pastDateImages[fullDate] = newFile.path;
-                                    await this.plugin.saveSettings();
-                                    await this.render();
-                                });
-                                modal.open();
-                            });
-                        });
-                        menu.addItem((item) => {
-                            item.setTitle('Remove image').setIcon('trash').onClick(async () => {
-                                if (this.plugin.settings.pastDateImages) {
-                                    delete this.plugin.settings.pastDateImages[fullDate];
-                                    await this.plugin.saveSettings();
-                                    await this.render();
-                                }
-                            });
-                        });
-                        menu.showAtMouseEvent(e);
-                    };
-                } else {
-                    const addBtn = container.createDiv({ cls: 'dayble-past-date-add-btn' });
-                    setIcon(addBtn, 'image');
-                    addBtn.setAttr('title', 'Add an image for this day');
-                    addBtn.onclick = (e) => {
-                        e.stopPropagation();
-                        const modal = new ImageSuggestModal(this.app, async (file) => {
-                            if (!this.plugin.settings.pastDateImages) {
-                                this.plugin.settings.pastDateImages = {};
-                            }
-                            this.plugin.settings.pastDateImages[fullDate] = file.path;
-                            await this.plugin.saveSettings();
-                            await this.render();
-                        });
-                        modal.open();
-                    };
-                }
-            } else if (shouldApplyPastBehavior && pastBehavior === 'hide-events') {
-                // Don't render events for past dates
-            } else {
+            if (shouldApplyPastBehavior && pastShowImage) {
+                this.renderPastDateCellImage(container, fullDate, cell);
+            }
+            if (!(shouldApplyPastBehavior && pastHideEvents)) {
                 let dayEvents = expandedEvents.filter(e => e.date === fullDate);
                 if (this.plugin.settings.onlyShowPinnedEventsWeek) {
                     dayEvents = dayEvents.filter(e => e.pinned);
@@ -1687,7 +1682,7 @@ export default class DaybleCalendarView extends ItemView {
                     ev.stopPropagation();
                     return;
                 }
-                if (shouldApplyPastBehavior && pastBehavior === 'show-image') return;
+                if (shouldApplyPastBehavior && pastShowImage) return;
                 const target = ev.target as HTMLElement;
                 // Any part of the cell that isn't an event creates an event — the day number
                 // and the today button stop propagation on their own. Checking the container
@@ -1703,7 +1698,7 @@ export default class DaybleCalendarView extends ItemView {
                 const target = ev.target as HTMLElement;
                 if (target.closest('.dayble-event')) return;
                 if (this.isDragging) return;
-                if (shouldApplyPastBehavior && pastBehavior === 'show-image') return;
+                if (shouldApplyPastBehavior && pastShowImage) return;
                 this.startSelection(fullDate, cell);
             };
             
@@ -1711,7 +1706,7 @@ export default class DaybleCalendarView extends ItemView {
                 if (this.isSelecting && !this.isDragging) this.updateSelection(fullDate);
             };
             
-            if (!this.plugin.settings.disableTouchSupport && !(shouldApplyPastBehavior && pastBehavior === 'show-image')) {
+            if (!this.plugin.settings.disableTouchSupport && !(shouldApplyPastBehavior && pastShowImage)) {
                 this.addTouchRangeSelection(cell, fullDate);
             }
         }
@@ -1939,9 +1934,10 @@ export default class DaybleCalendarView extends ItemView {
             const todayStr = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
             const isToday = day === t.getDate() && m === t.getMonth() && y === t.getFullYear();
             const isPast = fullDate < todayStr;
-            const pastBehavior = this.plugin.settings.pastDateBehavior ?? 'none';
-            const pastScope = this.plugin.settings.pastDateScope ?? 'both';
-            const shouldApplyPastBehavior = isPast && pastBehavior !== 'none' && (pastScope === 'months' || pastScope === 'both');
+            const pastShowImage = this.plugin.settings.pastDateShowImage ?? false;
+            const pastHideEvents = this.plugin.settings.pastDateHideEvents ?? false;
+            const pastScope = this.plugin.settings.pastDateScope ?? 'months';
+            const shouldApplyPastBehavior = isPast && (pastShowImage || pastHideEvents) && (pastScope === 'months' || pastScope === 'both');
             // Always mark days that have already passed so they can be styled,
             // regardless of the "past date behavior" setting.
             if (isPast) {
@@ -1962,64 +1958,10 @@ export default class DaybleCalendarView extends ItemView {
             // Create lane walls container for intelligent stacking
             container.createDiv({ cls: 'dayble-lane-walls' });
             
-            if (shouldApplyPastBehavior && pastBehavior === 'show-image') {
-                const images = this.plugin.settings.pastDateImages ?? {};
-                const imgPath = images[fullDate];
-                if (imgPath) {
-                    const imgWrapper = container.createDiv({ cls: 'dayble-past-date-image' });
-                    const img = imgWrapper.createEl('img');
-                    const file = this.app.vault.getFileByPath(imgPath);
-                    if (file) {
-                        img.src = this.app.vault.getResourcePath(file);
-                    }
-                    imgWrapper.oncontextmenu = (e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        const menu = new Menu();
-                        menu.addItem((item) => {
-                            item.setTitle('Change image').setIcon('image').onClick(() => {
-                                const modal = new ImageSuggestModal(this.app, async (newFile) => {
-                                    if (!this.plugin.settings.pastDateImages) {
-                                        this.plugin.settings.pastDateImages = {};
-                                    }
-                                    this.plugin.settings.pastDateImages[fullDate] = newFile.path;
-                                    await this.plugin.saveSettings();
-                                    await this.render();
-                                });
-                                modal.open();
-                            });
-                        });
-                        menu.addItem((item) => {
-                            item.setTitle('Remove image').setIcon('trash').onClick(async () => {
-                                if (this.plugin.settings.pastDateImages) {
-                                    delete this.plugin.settings.pastDateImages[fullDate];
-                                    await this.plugin.saveSettings();
-                                    await this.render();
-                                }
-                            });
-                        });
-                        menu.showAtMouseEvent(e);
-                    };
-                } else {
-                    const addBtn = container.createDiv({ cls: 'dayble-past-date-add-btn' });
-                    setIcon(addBtn, 'image');
-                    addBtn.setAttr('title', 'Add an image for this day');
-                    addBtn.onclick = (e) => {
-                        e.stopPropagation();
-                        const modal = new ImageSuggestModal(this.app, async (file) => {
-                            if (!this.plugin.settings.pastDateImages) {
-                                this.plugin.settings.pastDateImages = {};
-                            }
-                            this.plugin.settings.pastDateImages[fullDate] = file.path;
-                            await this.plugin.saveSettings();
-                            await this.render();
-                        });
-                        modal.open();
-                    };
-                }
-            } else if (shouldApplyPastBehavior && pastBehavior === 'hide-events') {
-                // Don't render events for past dates
-            } else {
+            if (shouldApplyPastBehavior && pastShowImage) {
+                this.renderPastDateCellImage(container, fullDate, cell);
+            }
+            if (!(shouldApplyPastBehavior && pastHideEvents)) {
                 let dayEvents = expandedEvents.filter(e => e.date === fullDate);
                 if (this.plugin.settings.onlyShowPinnedEventsMonth) {
                     dayEvents = dayEvents.filter(e => e.pinned);
@@ -2119,7 +2061,7 @@ export default class DaybleCalendarView extends ItemView {
                         }
                         const target = ev.target as HTMLElement;
                         // Don't open event modal for past dates with show-image behavior
-                        const isPastShowImage = shouldApplyPastBehavior && pastBehavior === 'show-image';
+                        const isPastShowImage = shouldApplyPastBehavior && pastShowImage;
                         if (isPastShowImage) return;
                         // Only open modal if the click isn't on an event — the day number and the
                         // today button stop propagation on their own. Checking the container
@@ -2137,17 +2079,17 @@ export default class DaybleCalendarView extends ItemView {
                 // Don't start selection if already dragging
                 if (this.isDragging) return;
                 // Don't start selection for past dates with show-image behavior
-                if (shouldApplyPastBehavior && pastBehavior === 'show-image') return;
+                if (shouldApplyPastBehavior && pastShowImage) return;
                 this.startSelection(fullDate, cell);
             };
             cell.onmouseover = () => {
                 if (this.isSelecting && !this.isDragging) this.updateSelection(fullDate);
             };
-            if (!this.plugin.settings.disableTouchSupport && !(shouldApplyPastBehavior && pastBehavior === 'show-image')) {
+            if (!this.plugin.settings.disableTouchSupport && !(shouldApplyPastBehavior && pastShowImage)) {
                 this.addTouchRangeSelection(cell, fullDate);
             }
             cell.ondragover = (e) => { 
-                if (shouldApplyPastBehavior && pastBehavior === 'show-image') return;
+                if (shouldApplyPastBehavior && pastShowImage) return;
                 e.preventDefault(); cell.addClass('dayble-drag-over'); this.showDropIndicator(cell, e.target, e.clientY); 
             };
             cell.ondragleave = (e) => {
@@ -2156,7 +2098,7 @@ export default class DaybleCalendarView extends ItemView {
                 cell.querySelectorAll('.dayble-drop-placeholder, .dayble-drop-indicator').forEach(el => el.remove());
             };
             cell.ondrop = async (e) => {
-                if (shouldApplyPastBehavior && pastBehavior === 'show-image') return;
+                if (shouldApplyPastBehavior && pastShowImage) return;
                 e.preventDefault();
                 cell.removeClass('dayble-drag-over');
                 const id = e.dataTransfer?.getData('text/plain');
@@ -3081,6 +3023,21 @@ export default class DaybleCalendarView extends ItemView {
         return '';
     }
 
+    /** Format an event's time range as "3pm - 6:30pm" for use as a description. */
+    getEventTimeDescription(ev: DaybleEvent): string {
+        if (!ev.time) return '';
+        return formatEventTimeRange(ev.time, this.plugin.settings.eventTimeFormat);
+    }
+
+    /** Description text rendered on an event card, optionally prefixed with its time range. */
+    getEventDescriptionText(ev: DaybleEvent): string {
+        const description = (ev.description || '').trim();
+        if (!(this.plugin.settings.showEventTimeAsDescription ?? false)) return description;
+        const timeRange = this.getEventTimeDescription(ev);
+        if (!timeRange) return description;
+        return description ? `${timeRange} · ${description}` : timeRange;
+    }
+
     compareEventsByTime(a: DaybleEvent, b: DaybleEvent): number {
         const timeToMinutesLocal = (t: string | undefined) => {
             if (!t) return 0;
@@ -3363,7 +3320,7 @@ export default class DaybleCalendarView extends ItemView {
         const adjustByEventId: Record<string, number> = {}; // LN
         longEvents.forEach(ev => {
             // const stackIndex = eventLanes.get(ev.id) ?? 0; // LN
-            const hasDescription = !!(ev.description && ev.description.trim().length > 0);
+            const hasDescription = this.getEventDescriptionText(ev).trim().length > 0;
             const category = this.plugin.settings.eventCategories?.find(c => c.id === ev.categoryId);
             const state = ev.stateId ? (this.plugin.settings.eventStates || []).find(s => s.id === ev.stateId) : null;
             const iconToUse = (state && state.icon) || ev.icon || (category?.icon || '');
@@ -3422,7 +3379,7 @@ export default class DaybleCalendarView extends ItemView {
         }; // LN
 
         const getEventType = (ev: DaybleEvent): 'LD' | 'LI' | 'LB' | 'N' => {
-            const hasDescription = !!(ev.description && ev.description.trim().length > 0);
+            const hasDescription = this.getEventDescriptionText(ev).trim().length > 0;
             const category = this.plugin.settings.eventCategories?.find(c => c.id === ev.categoryId);
             const state = ev.stateId ? (this.plugin.settings.eventStates || []).find(s => s.id === ev.stateId) : null;
             const iconToUse = (state && state.icon) || ev.icon || (category?.icon || '');
@@ -3563,7 +3520,7 @@ export default class DaybleCalendarView extends ItemView {
             const endRow = Math.floor(endIdx / cellsPerRow);
             const category = this.plugin.settings.eventCategories?.find(c => c.id === ev.categoryId);
             const styleSig = `${ev.categoryId || ''}|${ev.color || ''}|${ev.textColor || ''}|${ev.colorName || ''}|${category?.bgColor || ''}|${category?.textColor || ''}|${this.plugin.settings.eventBgOpacity}|${this.getEffectiveIconPlacement(isWeek)}|${this.plugin.settings.onlyAnimateToday}|${this.plugin.settings.eventBorderWidth}|${this.plugin.settings.eventBorderRadius}|${this.plugin.settings.eventBorderOpacity}|${this.plugin.settings.eventIconGap}|${this.plugin.settings.eventIconSize}|${this.plugin.settings.eventShape}|${this.plugin.settings.eventTitleAlign}|${this.plugin.settings.eventDescAlign}|${isWeek ? `${this.plugin.settings.weekTitleAlign}|${this.plugin.settings.weekDescAlign}|${this.plugin.settings.weekIconGap}|${this.plugin.settings.weekIconSize}|${this.plugin.settings.weekBorderRadius}|${this.plugin.settings.weekShape}` : ''}|${ev.pinned ? '1' : '0'}|${ev.completed ? '1' : '0'}|${ev.stateId || ''}|${this.plugin.settings.completeBehavior ?? 'none'}|${this.plugin.showCompletedEvents ? '1' : '0'}`;
-            const contentSig = `${ev.title || ''}|${ev.description || ''}|${ev.icon || ''}|${ev.time || ''}`;
+            const contentSig = `${ev.title || ''}|${ev.description || ''}|${ev.icon || ''}|${ev.time || ''}|${this.plugin.settings.showEventTimeAsDescription ? '1' : '0'}`;
             
             if (startRow === endRow) {
                 const first = cells[startIdx];
@@ -3980,13 +3937,14 @@ export default class DaybleCalendarView extends ItemView {
         const titleContainer = inner.createDiv({ cls: 'dayble-event-title-container' });
         const title = titleContainer.createDiv({ cls: 'dayble-event-title' });
         renderMarkdown(ev.title || '', title, this.plugin.app);
-        if (ev.description) {
+        const descText = this.getEventDescriptionText(ev);
+        if (descText) {
             const desc = inner.createDiv({ cls: 'dayble-event-desc' });
             // Description inherits text color
             if (bgColor && textColor) {
                 desc.setCssProps({ 'color': textColor });
             }
-            renderMarkdown(ev.description, desc, this.plugin.app);
+            renderMarkdown(descText, desc, this.plugin.app);
         }
 
         const iconToUse = (state && state.icon) || triggerIcon || ev.icon || (category?.icon || '');
@@ -4011,7 +3969,7 @@ export default class DaybleCalendarView extends ItemView {
         const hiddenIconPlacement = resolvedIconPlacement === 'none' || resolvedIconPlacement === 'hidden';
         const forceAllDayLeft = isAllDaySection && !isAgenda && !isDayView && !isWeekView;
 
-        const hasDescription = ev.description && ev.description.trim().length > 0;
+        const hasDescription = this.getEventDescriptionText(ev).trim().length > 0;
         const hasIcon = !hiddenIconPlacement && iconToUse;
 
         if (isLong && hasDescription && hasIcon) {
@@ -4646,7 +4604,152 @@ export default class DaybleCalendarView extends ItemView {
             const leaf = this.app.workspace.getLeaf('tab');
             await leaf.openFile(file, { active: true });
         } catch {
-            new Notice('Failed to open daily note');
+            new Notice('Failed to open Daily Notes');
+        }
+    }
+
+    /** Resolve the Daily Notes file for a date using the core plugin settings. */
+    private getDailyNoteFileForDate(dateStr: string): TFile | null {
+        const m = moment(dateStr, 'YYYY-MM-DD', true);
+        if (!m.isValid()) return null;
+        const { enabled, options } = this.getDailyNotesConfig();
+        if (!enabled) return null;
+        const format = options.format?.trim() || 'YYYY-MM-DD';
+        const folder = (options.folder || '').trim();
+        const filename = m.format(format);
+        const rawPath = folder ? `${folder}/${filename}` : filename;
+        const path = `${normalizePath(rawPath).replace(/\.md$/i, '')}.md`;
+        const file = this.app.vault.getFileByPath(path);
+        return file instanceof TFile ? file : null;
+    }
+
+    private resolvePastDateImageFile(linkText: string, sourceNote: TFile): TFile | null {
+        const target = linkText.trim();
+        if (!target) return null;
+        const dest = this.app.metadataCache?.getFirstLinkpathDest(target, sourceNote.path);
+        if (dest instanceof TFile) return dest;
+        const byPath = this.app.vault.getFileByPath(normalizePath(target));
+        return byPath instanceof TFile ? byPath : null;
+    }
+
+    /**
+     * Read an image from the configured frontmatter property of a Daily Notes file.
+     * Mirrors Notebook Navigator's feature-image parsing: supports plain paths,
+     * wiki links, markdown image syntax, arrays, URL-encoded paths and URLs.
+     */
+    private getPastDateDailyNoteImageSrc(dateStr: string): string | null {
+        const property = (this.plugin.settings.pastDateImageProperty ?? '').trim();
+        if (!property) return null;
+        const note = this.getDailyNoteFileForDate(dateStr);
+        if (!note) return null;
+        const frontmatter = this.app.metadataCache?.getFileCache(note)?.frontmatter as Record<string, unknown> | undefined;
+        if (!frontmatter) return null;
+        const wantedKey = property.toLowerCase();
+        const key = Object.keys(frontmatter).find(k => k.trim().toLowerCase() === wantedKey);
+        if (!key) return null;
+        const raw = frontmatter[key];
+        const values: string[] = typeof raw === 'string'
+            ? [raw]
+            : Array.isArray(raw)
+                ? raw.filter((v): v is string => typeof v === 'string')
+                : [];
+        for (const rawValue of values) {
+            const value = rawValue.trim();
+            if (!value) continue;
+            const wiki = /!?\[\[(.*?)\]\]/.exec(value);
+            const md = /!\[[^\]]*\]\(([^)\r\n]+)\)/.exec(value);
+            let target = wiki
+                ? wiki[1]
+                : md
+                    ? md[1].replace(/\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^)\\]|\\.)*\))\s*$/, '').trim()
+                    : value;
+            target = target.split('|')[0].trim();
+            if (!wiki && !md && /^".*"$|^'.*'$/.test(target)) target = target.slice(1, -1).trim();
+            if (!target) continue;
+            try {
+                target = decodeURIComponent(target);
+            } catch { /* keep the raw target */ }
+            if (/^(https?:|data:|app:|file:)/i.test(target)) return target;
+            const cleanTarget = target.split(/[?#]/, 1)[0].trim();
+            const file = this.resolvePastDateImageFile(cleanTarget, note);
+            if (file) return this.app.vault.getResourcePath(file);
+        }
+        return null;
+    }
+
+    private renderPastDateCellImage(container: HTMLElement, fullDate: string, cell?: HTMLElement): void {
+        const manualPath = this.plugin.settings.pastDateImages?.[fullDate];
+        let src = '';
+        if (manualPath) {
+            const file = this.app.vault.getFileByPath(manualPath);
+            if (file) src = this.app.vault.getResourcePath(file);
+        } else {
+            src = this.getPastDateDailyNoteImageSrc(fullDate) ?? '';
+        }
+        if (src) {
+            const placement = this.plugin.settings.pastDateImagePlacement ?? 'inline';
+            const isOverlay = placement !== 'inline' && placement !== 'inline-top' && !!cell;
+            let imgWrapper: HTMLElement;
+            if (placement === 'inline-top' && cell) {
+                imgWrapper = cell.createDiv({ cls: 'dayble-past-date-image dayble-past-date-image-above' });
+                cell.prepend(imgWrapper);
+            } else {
+                imgWrapper = (isOverlay ? cell : container).createDiv({ cls: 'dayble-past-date-image' });
+            }
+            if (isOverlay) {
+                imgWrapper.addClass('dayble-past-date-image-overlay', `dayble-past-date-image-pos-${placement}`);
+            }
+            if ((this.plugin.settings.pastDateImageFit ?? 'cover') === 'contain') {
+                imgWrapper.addClass('dayble-past-date-image-contain');
+            }
+            const img = imgWrapper.createEl('img');
+            img.src = src;
+            imgWrapper.oncontextmenu = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const menu = new Menu();
+                menu.addItem((item) => {
+                    item.setTitle('Change image').setIcon('image').onClick(() => {
+                        const modal = new ImageSuggestModal(this.app, async (newFile) => {
+                            if (!this.plugin.settings.pastDateImages) {
+                                this.plugin.settings.pastDateImages = {};
+                            }
+                            this.plugin.settings.pastDateImages[fullDate] = newFile.path;
+                            await this.plugin.saveSettings();
+                            await this.render();
+                        });
+                        modal.open();
+                    });
+                });
+                if (manualPath) {
+                    menu.addItem((item) => {
+                        item.setTitle('Remove image').setIcon('trash').onClick(async () => {
+                            if (this.plugin.settings.pastDateImages) {
+                                delete this.plugin.settings.pastDateImages[fullDate];
+                                await this.plugin.saveSettings();
+                                await this.render();
+                            }
+                        });
+                    });
+                }
+                menu.showAtMouseEvent(e);
+            };
+        } else if (this.plugin.settings.pastDateShowAddButton ?? true) {
+            const addBtn = container.createDiv({ cls: 'dayble-past-date-add-btn' });
+            setIcon(addBtn, 'image');
+            addBtn.setAttr('title', 'Add an image for this day');
+            addBtn.onclick = (e) => {
+                e.stopPropagation();
+                const modal = new ImageSuggestModal(this.app, async (file) => {
+                    if (!this.plugin.settings.pastDateImages) {
+                        this.plugin.settings.pastDateImages = {};
+                    }
+                    this.plugin.settings.pastDateImages[fullDate] = file.path;
+                    await this.plugin.saveSettings();
+                    await this.render();
+                });
+                modal.open();
+            };
         }
     }
 
@@ -4654,55 +4757,47 @@ export default class DaybleCalendarView extends ItemView {
         const appWithPlugins = this.app as unknown as {
             internalPlugins?: {
                 getPluginById?: (id: string) => unknown;
-                getEnabledPluginById?: (id: string) => unknown;
                 plugins?: Record<string, unknown>;
             };
         };
         const ip = appWithPlugins.internalPlugins;
         if (!ip) return { enabled: false, options: {} };
         try {
-            if (typeof ip.getEnabledPluginById === 'function') {
-                const enabledPlugin = ip.getEnabledPluginById('daily-notes');
-                if (enabledPlugin) return { enabled: true, options: this.extractDailyNotesOptions(enabledPlugin) };
-            }
-            const candidates: unknown[] = [];
+            let host: unknown;
             if (typeof ip.getPluginById === 'function') {
-                try {
-                    const p = ip.getPluginById('daily-notes');
-                    if (p) candidates.push(p);
-                } catch { /* ignore */ }
+                try { host = ip.getPluginById('daily-notes'); } catch { /* ignore */ }
             }
-            if (ip.plugins) {
-                const p: unknown = ip.plugins['daily-notes'];
-                if (p) candidates.push(p);
-            }
-            for (const candidate of candidates) {
-                const record = candidate as Record<string, unknown>;
-                const inner: unknown = 'instance' in record ? record['instance'] : candidate;
-                const innerRecord = (typeof inner === 'object' && inner !== null ? inner as Record<string, unknown> : null);
-                const hostRecord = (typeof candidate === 'object' && candidate !== null ? candidate as Record<string, unknown> : null);
-                let enabled = true;
-                if (hostRecord && typeof hostRecord['enabled'] === 'boolean') enabled = hostRecord['enabled'];
-                else if (hostRecord && typeof hostRecord['_loaded'] === 'boolean') enabled = hostRecord['_loaded'];
-                else if (innerRecord && typeof innerRecord['enabled'] === 'boolean') enabled = innerRecord['enabled'];
-                if (!enabled) continue;
-                const source: unknown = inner ?? candidate;
-                return { enabled: true, options: this.extractDailyNotesOptions(source) };
-            }
+            if (!host && ip.plugins) host = ip.plugins['daily-notes'];
+            if (typeof host !== 'object' || host === null) return { enabled: false, options: {} };
+            const record = host as Record<string, unknown>;
+            const enabled = record['enabled'] === true
+                || (record['enabled'] === undefined && ('instance' in record || 'options' in record || typeof record['format'] === 'string'));
+            if (!enabled) return { enabled: false, options: {} };
+            return { enabled: true, options: this.extractDailyNotesOptions(record) };
         } catch { /* ignore */ }
         return { enabled: false, options: {} };
     }
 
     private extractDailyNotesOptions(source: unknown): { format?: string; folder?: string; template?: string } {
         if (typeof source !== 'object' || source === null) return {};
+        const toRecord = (value: unknown): Record<string, unknown> | null =>
+            typeof value === 'object' && value !== null ? value as Record<string, unknown> : null;
         const record = source as Record<string, unknown>;
-        const raw: unknown = 'options' in record ? record['options'] : record;
-        if (typeof raw !== 'object' || raw === null) return {};
-        const opts = raw as Record<string, unknown>;
+        const instance = toRecord(record['instance']);
+        const candidates: Record<string, unknown>[] = [
+            toRecord(instance?.['options']),
+            toRecord(record['options']),
+            instance,
+            record
+        ].filter((v): v is Record<string, unknown> => v !== null);
+
         const out: { format?: string; folder?: string; template?: string } = {};
-        if (typeof opts['format'] === 'string') out.format = opts['format'];
-        if (typeof opts['folder'] === 'string') out.folder = opts['folder'];
-        if (typeof opts['template'] === 'string') out.template = opts['template'];
+        for (const opts of candidates) {
+            if (out.format === undefined && typeof opts['format'] === 'string') out.format = opts['format'];
+            if (out.folder === undefined && typeof opts['folder'] === 'string') out.folder = opts['folder'];
+            if (out.template === undefined && typeof opts['template'] === 'string') out.template = opts['template'];
+            if (out.format !== undefined && out.folder !== undefined && out.template !== undefined) break;
+        }
         return out;
     }
 
@@ -4728,7 +4823,7 @@ export default class DaybleCalendarView extends ItemView {
     attachDailyNoteOpener(dayNumberEl: HTMLElement, fullDate: string): void {
         if (!this.plugin.settings.openDailyNoteOnDateClick) return;
         dayNumberEl.addClass('dayble-day-number-clickable');
-        setTooltip(dayNumberEl, 'Open daily note');
+        setTooltip(dayNumberEl, 'Open Daily Notes');
         dayNumberEl.onmousedown = (e) => { e.stopPropagation(); };
         dayNumberEl.ontouchstart = (e) => { e.stopPropagation(); };
         dayNumberEl.onclick = (e) => {

@@ -98,6 +98,7 @@ export interface DaybleSettings {
     eventTitleFontSize?: number; // em, font size of event titles
     eventDescFontSize?: number; // em, font size of event descriptions
     eventDescOpacity?: number; // 0-1, opacity of event descriptions
+    showEventTimeAsDescription?: boolean; // display the event time range in the description area
     timeFormat?: '24h' | '12h' | 'system';
     holderOpen?: boolean;
     holderWidth?: number; // in pixels
@@ -133,6 +134,7 @@ export interface DaybleSettings {
     dayCellMaxHeight?: number; // px, legacy fallback for dayCellHeight
     dayCellMinWidth?: number;
     dayNumberOpacity?: number; // 0-1, opacity applied to day numbers in the calendar
+    dayNumberAlign?: 'left' | 'center' | 'right'; // alignment of day numbers inside day headers
     holderPlacement?: 'left' | 'right' | 'hidden';
     calendarWeekActive?: boolean;
     calendarView?: 'Month' | 'Week' | '3day' | 'Day' | 'Agenda';
@@ -159,10 +161,18 @@ export interface DaybleSettings {
     threeDayDateFormat?: string;
     agendaTitleFormat?: string;
     agendaDateFormat?: string;
+    eventTimeFormat?: string; // moment format for times shown in descriptions
     dimPastEvents?: number;
-    pastDateBehavior?: 'none' | 'hide-events' | 'show-image';
+    pastDateBehavior?: 'none' | 'hide-events' | 'show-image'; // legacy, migrated to the two toggles below
+    pastDateShowImage?: boolean;
+    pastDateHideEvents?: boolean;
     pastDateScope?: 'months' | 'weeks' | 'both';
     pastDateImages?: Record<string, string>;
+    pastDateImageProperty?: string; // Daily Notes frontmatter property containing an image
+    pastDateImagePlacement?: 'inline-top' | 'inline' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+    pastDateImageFit?: 'cover' | 'contain';
+    pastDateImageMaxHeight?: number;
+    pastDateShowAddButton?: boolean;
     soundMarkComplete?: string;
     soundNextEvent?: string;
     soundMarkCompleteName?: string;
@@ -197,6 +207,7 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     eventTitleFontSize: 0.9,
     eventDescFontSize: 0.85,
     eventDescOpacity: 0.8,
+    showEventTimeAsDescription: false,
     timeFormat: '12h',
     holderOpen: true,
     weeklyNotesHeight: 200,
@@ -227,6 +238,7 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     dayCellMaxHeight: 0,
     dayCellMinWidth: 0,
     dayNumberOpacity: 1,
+    dayNumberAlign: 'left',
     holderPlacement: 'left',
     calendarWeekActive: false,
     calendarView: 'Month',
@@ -252,10 +264,18 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     threeDayDateFormat: 'ddd D',
     agendaTitleFormat: 'MMMM YYYY',
     agendaDateFormat: 'dddd, D MMMM',
+    eventTimeFormat: 'h:mma',
     dimPastEvents: 0.75,
     pastDateBehavior: 'none',
-    pastDateScope: 'both',
+    pastDateShowImage: false,
+    pastDateHideEvents: false,
+    pastDateScope: 'months',
     pastDateImages: {},
+    pastDateImageProperty: '',
+    pastDateImagePlacement: 'inline',
+    pastDateImageFit: 'cover',
+    pastDateImageMaxHeight: 80,
+    pastDateShowAddButton: true,
     soundMarkComplete: '',
     soundNextEvent: '',
     soundMarkCompleteName: '',
