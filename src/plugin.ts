@@ -333,6 +333,7 @@ export default class DaybleCalendarPlugin extends Plugin {
         const props = [
             '--dayble-event-title-font-size',
             '--dayble-event-desc-font-size',
+            '--dayble-event-desc-opacity',
             '--dayble-event-icon-gap',
             '--dayble-event-icon-size',
             '--event-horizontal-padding',
@@ -376,9 +377,16 @@ export default class DaybleCalendarPlugin extends Plugin {
             migratedCompleteDim = true;
         }
 
+        // Migration: max day cell height became a constant day cell height.
+        let migratedDayCellHeight = false;
+        if (data && data.dayCellHeight === undefined && typeof data.dayCellMaxHeight === 'number' && data.dayCellMaxHeight > 0) {
+            this.settings.dayCellHeight = data.dayCellMaxHeight;
+            migratedDayCellHeight = true;
+        }
+
         await this.migrateSettings();
 
-        if (migratedCompleteDim) {
+        if (migratedCompleteDim || migratedDayCellHeight) {
             await this.saveSettings();
         }
     }
@@ -470,6 +478,7 @@ export default class DaybleCalendarPlugin extends Plugin {
         const root = document.documentElement;
         root.style.setProperty('--dayble-event-title-font-size', `${this.settings.eventTitleFontSize ?? 0.9}em`);
         root.style.setProperty('--dayble-event-desc-font-size', `${this.settings.eventDescFontSize ?? 0.85}em`);
+        root.style.setProperty('--dayble-event-desc-opacity', String(this.settings.eventDescOpacity ?? 0.8));
         root.style.setProperty('--dayble-event-icon-gap', `${this.settings.eventIconGap ?? 6}px`);
         root.style.setProperty('--dayble-event-icon-size', `${this.settings.eventIconSize ?? 16}px`);
         root.style.setProperty('--event-horizontal-padding', `${this.settings.eventHorizontalPadding ?? 12}px`);

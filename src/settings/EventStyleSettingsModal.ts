@@ -245,7 +245,7 @@ export default class EventStyleSettingsModal extends Modal {
 
             eventDesc.setCssStyles({
                 fontSize: `${this.plugin.settings.eventDescFontSize ?? 0.85}em`,
-                opacity: '0.8'
+                opacity: String(this.plugin.settings.eventDescOpacity ?? 0.8)
             });
             eventDesc.style.setProperty('text-align', finalDescAlign === 'center-left' ? 'left' : finalDescAlign, 'important');
 

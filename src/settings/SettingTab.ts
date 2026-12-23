@@ -1220,13 +1220,13 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 this._generalSectionOpen[key] = details.open;
             });
             const summary = details.createEl('summary', { cls: 'dayble-override-summary' });
-            const chevron = summary.createSpan({ cls: 'dayble-override-chevron' });
-            setIcon(chevron, 'chevron-right');
             const textWrap = summary.createDiv({ cls: 'dayble-override-summary-text' });
             const titleEl = textWrap.createSpan({ cls: 'dayble-override-title', text: title });
             titleEl.setAttribute('role', 'heading');
             titleEl.setAttribute('aria-level', '3');
             const descEl = textWrap.createSpan({ cls: 'dayble-override-desc', text: description });
+            const chevron = summary.createSpan({ cls: 'dayble-override-chevron' });
+            setIcon(chevron, 'chevron-right');
             const body = details.createDiv({ cls: 'dayble-override-body dayble-appearance-section-body dayble-general-section-body' });
             return { details, body, descEl };
         };
@@ -1429,7 +1429,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
         eventTitle.setCssStyles({ fontSize: `${this.plugin.settings.eventTitleFontSize ?? 0.9}em`, fontWeight: '600' });
 
         const eventDesc = eventTextContainer.createDiv({ text: 'I\'m the event description!', cls: 'dayble-event-desc' });
-        eventDesc.setCssStyles({ fontSize: `${this.plugin.settings.eventDescFontSize ?? 0.85}em`, opacity: '0.8' });
+        eventDesc.setCssStyles({ fontSize: `${this.plugin.settings.eventDescFontSize ?? 0.85}em`, opacity: String(this.plugin.settings.eventDescOpacity ?? 0.8) });
 
         const updateEventPreview = () => {
             const settings = this.plugin.settings;
@@ -1493,7 +1493,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
             eventTitle.setCssStyles({ fontSize: `${settings.eventTitleFontSize ?? 0.9}em`, fontWeight: '600' });
             eventTitle.style.setProperty('text-align', titleAlign === 'center-left' ? 'left' : titleAlign, 'important');
 
-            eventDesc.setCssStyles({ fontSize: `${settings.eventDescFontSize ?? 0.85}em`, opacity: '0.8' });
+            eventDesc.setCssStyles({ fontSize: `${settings.eventDescFontSize ?? 0.85}em`, opacity: String(settings.eventDescOpacity ?? 0.8) });
             eventDesc.style.setProperty('text-align', finalDescAlign === 'center-left' ? 'left' : finalDescAlign, 'important');
 
             if (titleAlign === 'center' || titleAlign === 'center-left') {
@@ -1922,6 +1922,22 @@ export default class DaybleSettingTab extends PluginSettingTab {
             }
         );
 
+        addSliderWithReset(
+            'Event description opacity',
+            'Opacity of event descriptions.',
+            [0.1, 1, 0.05],
+            this.plugin.settings.eventDescOpacity ?? DEFAULT_SETTINGS.eventDescOpacity,
+            DEFAULT_SETTINGS.eventDescOpacity,
+            v => {
+                this.plugin.settings.eventDescOpacity = v;
+                void this.plugin.saveSettings().then(() => {
+                    updateEventPreview();
+                    const view = this.plugin.getCalendarView();
+                    void view?.render();
+                });
+            }
+        );
+
         new Setting(containerEl).setName('Radius and shape').setHeading();
 
         addSliderWithReset(
@@ -2023,41 +2039,69 @@ export default class DaybleSettingTab extends PluginSettingTab {
             }
         );
 
-        new Setting(containerEl)
-            .setName('Max day cell height (px)')
-            .setDesc('Cap day cell height; events scroll inside.')
-            .addText(t => {
-                t.setPlaceholder('0 (disabled)');
-                t.setValue(String(this.plugin.settings.dayCellMaxHeight ?? 0));
-                t.onChange(v => {
-                    const num = parseInt(v || '0', 10);
-                    this.plugin.settings.dayCellMaxHeight = isNaN(num) ? 0 : Math.max(0, num);
-                    void this.plugin.saveSettings().then(async () => {
-                        const view = this.plugin.getCalendarView();
-                        await view?.render();
-                    });
+        addSliderWithReset(
+            'Day cell vertical padding',
+            'Vertical padding inside day cells.',
+            [0, 24, 1],
+            this.plugin.settings.dayCellPaddingVertical ?? this.plugin.settings.dayCellPadding ?? DEFAULT_SETTINGS.dayCellPaddingVertical,
+            DEFAULT_SETTINGS.dayCellPaddingVertical,
+            v => {
+                this.plugin.settings.dayCellPaddingVertical = v;
+                void this.plugin.saveSettings().then(async () => {
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
                 });
-                (t.inputEl).type = 'number';
-                (t.inputEl).min = '0';
-            });
+            }
+        );
 
-        new Setting(containerEl)
-            .setName('Day cell min width (px)')
-            .setDesc('Minimum day cell width; 0 disables.')
-            .addText(t => {
-                t.setPlaceholder('0 (disabled)');
-                t.setValue(String(this.plugin.settings.dayCellMinWidth ?? 0));
-                t.onChange(v => {
-                    const num = parseInt(v || '0', 10);
-                    this.plugin.settings.dayCellMinWidth = isNaN(num) ? 0 : Math.max(0, num);
-                    void this.plugin.saveSettings().then(async () => {
-                        const view = this.plugin.getCalendarView();
-                        await view?.render();
-                    });
+        addSliderWithReset(
+            'Day cell horizontal padding',
+            'Horizontal padding inside day cells.',
+            [0, 24, 1],
+            this.plugin.settings.dayCellPaddingHorizontal ?? this.plugin.settings.dayCellPadding ?? DEFAULT_SETTINGS.dayCellPaddingHorizontal,
+            DEFAULT_SETTINGS.dayCellPaddingHorizontal,
+            v => {
+                this.plugin.settings.dayCellPaddingHorizontal = v;
+                void this.plugin.saveSettings().then(async () => {
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
                 });
-                (t.inputEl).type = 'number';
-                (t.inputEl).min = '0';
-            });
+            }
+        );
+
+        const legacyDayCellHeight = (this.plugin.settings.dayCellMaxHeight ?? 0) > 0
+            ? this.plugin.settings.dayCellMaxHeight
+            : DEFAULT_SETTINGS.dayCellHeight;
+
+        addSliderWithReset(
+            'Day cell height',
+            'Fixed height for month view day cells; events scroll inside.',
+            [60, 400, 5],
+            this.plugin.settings.dayCellHeight ?? legacyDayCellHeight ?? 160,
+            DEFAULT_SETTINGS.dayCellHeight ?? 160,
+            v => {
+                this.plugin.settings.dayCellHeight = v;
+                void this.plugin.saveSettings().then(async () => {
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
+
+        addSliderWithReset(
+            'Day cell min width',
+            'Minimum width for day cells; 0 fits the view, above 0 scrolls horizontally.',
+            [0, 400, 5],
+            this.plugin.settings.dayCellMinWidth ?? DEFAULT_SETTINGS.dayCellMinWidth,
+            DEFAULT_SETTINGS.dayCellMinWidth,
+            v => {
+                this.plugin.settings.dayCellMinWidth = v;
+                void this.plugin.saveSettings().then(async () => {
+                    const view = this.plugin.getCalendarView();
+                    await view?.render();
+                });
+            }
+        );
 
         new Setting(containerEl).setName('Completed events').setHeading();
 
@@ -2278,8 +2322,6 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 this._stylingOverrideOpen[key] = details.open;
             });
             const summary = details.createEl('summary', { cls: 'dayble-override-summary' });
-            const chevron = summary.createSpan({ cls: 'dayble-override-chevron' });
-            setIcon(chevron, 'chevron-right');
             const textWrap = summary.createDiv({ cls: 'dayble-override-summary-text' });
             const titleEl = textWrap.createSpan({
                 cls: `dayble-override-title${largeTitle ? ' dayble-styling-overrides-title' : ''}`,
@@ -2303,6 +2345,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 e.stopPropagation();
                 resetViewOverrides(resetScope);
             };
+            const chevron = summary.createSpan({ cls: 'dayble-override-chevron' });
+            setIcon(chevron, 'chevron-right');
             return details;
         };
 
@@ -2452,12 +2496,12 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 this._appearanceSectionOpen[key] = details.open;
             });
             const summary = details.createEl('summary', { cls: 'dayble-override-summary' });
-            const chevron = summary.createSpan({ cls: 'dayble-override-chevron' });
-            setIcon(chevron, 'chevron-right');
             const textWrap = summary.createDiv({ cls: 'dayble-override-summary-text' });
             const titleEl = textWrap.createSpan({ cls: 'dayble-override-title', text: headingName });
             titleEl.setAttribute('role', 'heading');
             titleEl.setAttribute('aria-level', '3');
+            const chevron = summary.createSpan({ cls: 'dayble-override-chevron' });
+            setIcon(chevron, 'chevron-right');
             heading.remove();
             const body = details.createDiv({ cls: 'dayble-override-body dayble-appearance-section-body' });
             while (details.nextElementSibling) {

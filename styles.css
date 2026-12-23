@@ -638,12 +638,13 @@ body.is-mobile .dayble-calendar {
 
 .dayble-day {
     min-width: var(--dayble-cell-min-width, 0px);
+    box-sizing: border-box;
     border: 2px solid transparent;
     background: var(--background-primary-alt);
     border-radius: var(--day-cell-radius, var(--input-radius));
     /* Shape (square/round/squircle/scoop/bevel/notch) is set from JS via applyEventStyleVars */
     corner-shape: var(--dayble-day-corner-shape, round);
-    padding: 6px;
+    padding: var(--day-cell-padding-vertical, 8px) var(--day-cell-padding-horizontal, 8px);
     display: flex;
     flex-direction: column;
     position: relative;
@@ -651,8 +652,32 @@ body.is-mobile .dayble-calendar {
     filter: brightness(1);
 }
 
-.dayble-day.dayble-cell-max {
-    padding-bottom: 0 !important;
+.dayble-month-mode .dayble-day {
+    min-height: var(--dayble-cell-height, 160px);
+    max-height: var(--dayble-cell-height, 160px);
+}
+
+.dayble-month-mode .dayble-day .dayble-event-container {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.dayble-month-mode .dayble-day .dayble-event-container.dayble-scroll-fade {
+    --dayble-fade-bottom: 0px;
+    -webkit-mask-image: linear-gradient(
+        to bottom,
+        #000 calc(100% - var(--dayble-fade-bottom)),
+        transparent 100%
+    );
+    mask-image: linear-gradient(
+        to bottom,
+        #000 calc(100% - var(--dayble-fade-bottom)),
+        transparent 100%
+    );
+}
+
+.dayble-month-mode .dayble-day .dayble-event-container.dayble-scroll-fade-bottom {
+    --dayble-fade-bottom: 24px;
 }
 
 .dayble-day:hover {
@@ -669,7 +694,6 @@ body.is-mobile .dayble-calendar {
 }
 
 .dayble-day.dayble-current-day .dayble-day-header {
-    margin-top: -6px !important;
     margin-left: 2px !important;
 }
 
@@ -677,6 +701,7 @@ body.is-mobile .dayble-calendar {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex: 0 0 auto;
     margin-bottom: 6px;
 }
 
@@ -688,22 +713,6 @@ body.is-mobile .dayble-calendar {
 
 .dayble-day-number-clickable {
     cursor: pointer;
-}
-
-.dayble-day-search-btn {
-    background: transparent !important;
-    box-shadow: none !important;
-    border: none;
-    color: var(--text-muted);
-    cursor: pointer;
-    padding: 0px;
-    padding-right: 4px;
-    border-radius: var(--button-radius);
-    transition: all 0.2s;
-}
-
-.dayble-day-search-btn:hover {
-    color: var(--color-accent);
 }
 
 /* Past date styling */
@@ -776,6 +785,15 @@ body.is-mobile .dayble-calendar {
     box-shadow: 0 0 4px var(--interactive-accent);
 }
 
+.dayble-event-container > .dayble-drop-indicator {
+    position: absolute;
+    left: 0;
+    right: 0;
+    margin: 0;
+    pointer-events: none;
+    z-index: 5;
+}
+
 .dayble-agenda-date-header {
     font-size: 0.9em;
     font-weight: 700;
@@ -825,11 +843,15 @@ body.is-mobile .dayble-calendar {
    clip-path: none !important;
 }
 
+/* Keep the same 2px top/bottom gap the old clip-path created, but shrink the box
+   itself so borders and rounded corners stay intact. */
 .dayble-modal-wide .dayble-focus-grid-container .dayble-event,
 .dayble-day-mode .dayble-focus-grid-container .dayble-event,
 .dayble-3day-mode .dayble-focus-grid-container .dayble-event {
    border-radius: var(--event-border-radius, 0) !important;
-   clip-path: inset(2px 0 2px 0) !important;
+   clip-path: none !important;
+   top: calc(var(--focus-item-top) + 2px) !important;
+   height: max(0px, calc(var(--focus-item-height) - 4px)) !important;
 }
 
 .dayble-agenda-long-events {
@@ -858,7 +880,7 @@ body.is-mobile .dayble-calendar {
 .dayble-focus-event-abs .dayble-event-desc {
     display: block !important;
     visibility: visible !important;
-    opacity: 1 !important;
+    opacity: var(--dayble-event-desc-opacity, 0.8) !important;
 }
 
 .dayble-month-week-event {
@@ -1039,7 +1061,7 @@ body.is-mobile .dayble-calendar {
     line-height: 1.2;
     display: block !important;
     visibility: visible !important;
-    opacity: 1 !important;
+    opacity: var(--dayble-event-desc-opacity, 0.8) !important;
     flex-grow: 0 !important;
     flex-shrink: 1 !important;
     height: auto !important;
@@ -2979,7 +3001,8 @@ body .act-tabs-container button.act-tab-button:focus-visible {
     justify-content: center;
     width: 16px;
     height: 16px;
-    margin-top: 2px;
+    align-self: center;
+    margin-left: auto;
     flex: 0 0 auto;
     color: var(--text-muted);
     transition: transform 0.15s ease;
@@ -3029,16 +3052,12 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 
 .dayble-override-reset {
     flex: 0 0 auto;
+    align-self: center;
     margin-left: 8px;
-    margin-top: 1px;
 }
 
 .dayble-override-body {
-    padding: 0 0 6px 24px;
-}
-
-.dayble-styling-overrides-body {
-    padding-left: 24px;
+    padding: 0 0 6px;
 }
 
 /* Settings tab view */
@@ -3194,10 +3213,6 @@ body .act-tabs-container button.act-tab-button:focus-visible {
     z-index: 10;
 }
 
-.dayble-cell-max {
-    max-height: var(--dayble-cell-max-height);
-}
-
 .dayble-scroll-y {
     overflow-y: auto;
     scrollbar-width: none;
@@ -3271,7 +3286,6 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 
 .dayble-day-mode .dayble-focus-grid-container .dayble-event {
    border-radius: var(--event-border-radius, 0) !important;
-   clip-path: inset(2px 0 2px 0) !important;
 }
 
 
@@ -3806,7 +3820,7 @@ body .act-tabs-container button.act-tab-button:focus-visible {
     margin-left: 6px !important;
     margin-top: 2px !important;
     font-size: 0.85em !important;
-    opacity: 0.7 !important;
+    opacity: var(--dayble-event-desc-opacity, 0.8) !important;
     white-space: normal !important;
     overflow: visible !important;
     text-overflow: clip !important;
@@ -4756,18 +4770,7 @@ body .act-tabs-container button.act-tab-button:focus-visible {
 /* ===== Smooth drag-drop row resizing (month/week) ===== */
 /* Placeholder reserves space in the hovered day so the target row
    pre-grows smoothly during dragover instead of jumping on drop. */
-.dayble-drop-placeholder {
-    width: 100%;
-    box-sizing: border-box;
-    margin-bottom: 4px;
-    border: 2px dashed var(--interactive-accent);
-    border-radius: var(--event-border-radius, var(--input-radius));
-    background: color-mix(in srgb, var(--interactive-accent) 15%, transparent);
-    opacity: 0.9;
-    pointer-events: none;
-    transition: height 0.2s ease, opacity 0.2s ease;
-    overflow: hidden;
-}
+
 
 /* Dim the original while dragging so users see it as "lifted". */
 .dayble-event.dayble-dragging {

@@ -2,6 +2,7 @@ import { ItemView, WorkspaceLeaf, setIcon, setTooltip, Notice, Menu, normalizePa
 import * as htmlToImage from 'html-to-image';
 import type DaybleCalendarPlugin from './plugin';
 import type { DaybleEvent, EventRecurrence, DaybleSettings } from './types';
+import { DEFAULT_SETTINGS } from './types';
 import { VIEW_TYPE, CALENDAR_VIEWS, timeToMinutes } from './constants';
 import { matchesRecurrence as matchRecurrence } from './recurrence';
 import { chooseTextColor, hexToRgba, renderMarkdown, resolveNoteFile, randomId, baseIdOf, parseDateString, formatDateString, addDaysToDateString, diffDaysBetween } from './utils';
@@ -296,6 +297,9 @@ export default class DaybleCalendarView extends ItemView {
         this.rootEl.setCssProps({
             '--event-border-radius': `${this.plugin.settings.eventBorderRadius ?? 6}px`,
             '--day-cell-radius': `${this.plugin.settings.dayCellRadius ?? 8}px`,
+            '--day-cell-padding-vertical': `${this.plugin.settings.dayCellPaddingVertical ?? this.plugin.settings.dayCellPadding ?? 8}px`,
+            '--day-cell-padding-horizontal': `${this.plugin.settings.dayCellPaddingHorizontal ?? this.plugin.settings.dayCellPadding ?? 8}px`,
+            '--dayble-cell-height': `${this.getDayCellHeight()}px`,
             '--event-vertical-padding': `${this.plugin.settings.eventVerticalPadding ?? 8}px`,
             '--event-horizontal-padding': `${this.plugin.settings.eventHorizontalPadding ?? 12}px`
         });
@@ -1039,6 +1043,9 @@ export default class DaybleCalendarView extends ItemView {
             this.rootEl.setCssProps({
                 '--event-border-radius': `${this.plugin.settings.eventBorderRadius ?? 6}px`,
                 '--day-cell-radius': `${this.plugin.settings.dayCellRadius ?? 8}px`,
+                '--day-cell-padding-vertical': `${this.plugin.settings.dayCellPaddingVertical ?? this.plugin.settings.dayCellPadding ?? 8}px`,
+                '--day-cell-padding-horizontal': `${this.plugin.settings.dayCellPaddingHorizontal ?? this.plugin.settings.dayCellPadding ?? 8}px`,
+                '--dayble-cell-height': `${this.getDayCellHeight()}px`,
                 '--event-vertical-padding': `${this.plugin.settings.eventVerticalPadding ?? 8}px`,
                 '--event-horizontal-padding': `${this.plugin.settings.eventHorizontalPadding ?? 12}px`
             });
@@ -1204,6 +1211,54 @@ export default class DaybleCalendarView extends ItemView {
         return { eventLanes, maxLanesByDate };
     }
 
+    /** Constant day-cell height (min and max), with migration from legacy max-height. */
+    getDayCellHeight(): number {
+        const s = this.plugin.settings;
+        if (typeof s.dayCellHeight === 'number') return Math.max(1, s.dayCellHeight);
+        if (typeof s.dayCellMaxHeight === 'number' && s.dayCellMaxHeight > 0) return s.dayCellMaxHeight;
+        return DEFAULT_SETTINGS.dayCellHeight ?? 160;
+    }
+
+    /** Apply month-cell scrolling and bottom-fade state without waiting for the deferred long-event pass. */
+    syncDayCellOverflow(cells?: HTMLElement[]): void {
+        if (!this.gridEl) return;
+        const isMonth = this.gridEl.hasClass('dayble-month-mode');
+        const cellList = cells ?? Array.from(this.gridEl.querySelectorAll<HTMLElement>('.dayble-day'));
+        const cellHeight = this.getDayCellHeight();
+        const syncFade = (container: HTMLElement) => {
+            if (!isMonth) {
+                container.classList.remove('dayble-scroll-fade', 'dayble-scroll-fade-bottom');
+                return;
+            }
+            const scrollable = container.scrollHeight > container.clientHeight + 1;
+            const atBottom = container.scrollTop + container.clientHeight >= container.scrollHeight - 1;
+            container.classList.toggle('dayble-scroll-fade', scrollable);
+            container.classList.toggle('dayble-scroll-fade-bottom', scrollable && !atBottom);
+        };
+        cellList.forEach(cell => {
+            const container = cell.querySelector<HTMLElement>('.dayble-event-container');
+            if (!container) return;
+            if (!isMonth) {
+                cell.style.removeProperty('--dayble-cell-height');
+                cell.removeClass('dayble-cell-max');
+                container.removeClass('dayble-scroll-y', 'dayble-scroll-x-hidden');
+                container.addClass('dayble-overflow-visible');
+                syncFade(container);
+                return;
+            }
+            cell.setCssProps({ '--dayble-cell-height': `${cellHeight}px` });
+            cell.addClass('dayble-cell-max');
+            container.removeClass('dayble-overflow-visible');
+            container.addClass('dayble-scroll-y', 'dayble-scroll-x-hidden');
+            if (container.dataset.daybleFadeBound !== '1') {
+                container.dataset.daybleFadeBound = '1';
+                container.addEventListener('scroll', () => syncFade(container), { passive: true });
+            }
+            syncFade(container);
+            requestAnimationFrame(() => syncFade(container));
+        });
+    }
+
     /** Capture current day-cell heights so post-drop growth/shrink can be animated. */
     captureDayHeights(): Map<string, number> {
         const m = new Map<string, number>();
@@ -1214,71 +1269,92 @@ export default class DaybleCalendarView extends ItemView {
         return m;
     }
 
-    clearDropPlaceholders() {
-        this.gridEl?.querySelectorAll('.dayble-drop-placeholder').forEach(el => el.remove());
+    clearDropIndicators() {
+        this.gridEl?.querySelectorAll('.dayble-drop-placeholder, .dayble-drop-indicator').forEach(el => el.remove());
     }
 
     /**
-     * Show a smoothly-growing placeholder in the hovered day cell while dragging.
-     * This pre-grows the target row during dragover, so the drop itself
-     * doesn't cause an abrupt height jump.
+     * Show the insertion line in the hovered day cell while dragging.
      */
-    showDropPlaceholder(cell: HTMLElement) {
+    showDropIndicator(cell: HTMLElement, target?: EventTarget | null, clientY?: number) {
         const container = cell.querySelector<HTMLElement>('.dayble-event-container');
         if (!container || !this.gridEl) return;
         const dragging = this.gridEl.querySelector<HTMLElement>('.dayble-dragging')
             ?? document.querySelector<HTMLElement>('.dayble-holder-list .dayble-dragging');
-        // Reordering inside the same day uses the drop indicator instead.
-        if (dragging && container.contains(dragging)) return;
-        // Only one placeholder at a time — remove stale ones in other cells.
-        this.gridEl.querySelectorAll('.dayble-drop-placeholder').forEach(el => {
+        // Only one indicator at a time — remove stale ones in other cells.
+        this.gridEl.querySelectorAll('.dayble-drop-indicator').forEach(el => {
             if (!container.contains(el)) el.remove();
         });
-        if (container.querySelector('.dayble-drop-placeholder')) return;
-        const h = this._dragElHeight ?? dragging?.offsetHeight ?? 32;
-        const ph = document.createElement('div');
-        ph.className = 'dayble-drop-placeholder';
-        ph.setCssProps({ height: '0px' });
-        container.appendChild(ph);
-        requestAnimationFrame(() => {
-            ph.setCssProps({ height: `${h}px` });
-        });
+        let line = container.querySelector<HTMLElement>(':scope > .dayble-drop-indicator');
+        if (!line) {
+            line = document.createElement('div');
+            line.className = 'dayble-drop-indicator';
+            container.appendChild(line);
+        }
+        const targetEvent = target instanceof HTMLElement ? target.closest<HTMLElement>('.dayble-event') : null;
+        const validTarget = targetEvent && targetEvent.parentElement === container && targetEvent !== dragging ? targetEvent : null;
+        const containerRect = container.getBoundingClientRect();
+        let top = 0;
+        if (validTarget && typeof clientY === 'number') {
+            const rect = validTarget.getBoundingClientRect();
+            const above = clientY < rect.top + rect.height / 2;
+            top = (above ? rect.top : rect.bottom) - containerRect.top + container.scrollTop;
+        } else {
+            const events = Array.from(container.querySelectorAll<HTMLElement>('.dayble-event'))
+                .filter(ev => ev !== dragging);
+            const last = events.length ? events[events.length - 1] : null;
+            top = last
+                ? last.getBoundingClientRect().bottom - containerRect.top + container.scrollTop + 4
+                : 0;
+        }
+        line.setCssProps({ top: `${Math.max(0, top)}px` });
     }
 
-    /** Re-render after a drag-drop, animating day-cell height deltas (FLIP). */
-    async smoothRerenderAfterDrop(before?: Map<string, number>) {
-        const beforeHeights = before ?? this._dragBeforeHeights;
-        this.clearDropPlaceholders();
+    /** Resolve the drop order from the indicator's current visual position. */
+    getDropPlacement(scope: HTMLElement): { targetId: string | null; insertBefore: boolean } {
+        const container = scope.classList.contains('dayble-event-container')
+            ? scope
+            : scope.querySelector<HTMLElement>('.dayble-event-container');
+        if (!container) return { targetId: null, insertBefore: false };
+        const line = container.querySelector<HTMLElement>(':scope > .dayble-drop-indicator');
+        const events = Array.from(container.querySelectorAll<HTMLElement>('.dayble-event'))
+            .filter(ev => !ev.classList.contains('dayble-dragging'));
+        if (!line || events.length === 0) return { targetId: null, insertBefore: false };
+        const containerRect = container.getBoundingClientRect();
+        const lineTop = parseFloat(line.style.top || '0');
+        for (const ev of events) {
+            const evTop = ev.getBoundingClientRect().top - containerRect.top + container.scrollTop;
+            if (lineTop <= evTop + 1) return { targetId: ev.dataset.id ?? null, insertBefore: true };
+        }
+        return { targetId: events[events.length - 1].dataset.id ?? null, insertBefore: false };
+    }
+
+    /** Place a dropped event before/after the hovered target event, or at the end of the day. */
+    placeDroppedEvent(eventId: string, dayDate: string, targetId: string | null, insertBefore: boolean): void {
+        const matches = (a?: string, b?: string) => !!a && !!b && (a === b || baseIdOf(a) === baseIdOf(b));
+        const movedIdx = this.events.findIndex(ev => matches(ev.id, eventId));
+        if (movedIdx === -1) return;
+        const [moved] = this.events.splice(movedIdx, 1);
+        if (targetId) {
+            const targetIdx = this.events.findIndex(ev => matches(ev.id, targetId));
+            if (targetIdx !== -1) {
+                this.events.splice(insertBefore ? targetIdx : targetIdx + 1, 0, moved);
+                return;
+            }
+        }
+        let lastDayIdx = -1;
+        this.events.forEach((ev, idx) => { if (ev.date === dayDate) lastDayIdx = idx; });
+        if (lastDayIdx !== -1) this.events.splice(lastDayIdx + 1, 0, moved);
+        else this.events.push(moved);
+    }
+
+    /** Re-render immediately after a drag-drop. */
+    async smoothRerenderAfterDrop(_before?: Map<string, number>) {
+        this.clearDropIndicators();
         this.gridEl?.querySelectorAll('.dayble-drag-over').forEach(el => el.removeClass('dayble-drag-over'));
         await this.render();
-        await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-        if (beforeHeights && beforeHeights.size) this.animateDayHeightChanges(beforeHeights);
         this._dragBeforeHeights = undefined;
         this._dragElHeight = undefined;
-    }
-
-    /** Animate day cells from their pre-drop heights to the new heights. */
-    animateDayHeightChanges(before: Map<string, number>) {
-        if (!this.gridEl) return;
-        const cells = Array.from(this.gridEl.querySelectorAll<HTMLElement>('.dayble-day[data-date]'));
-        for (const cell of cells) {
-            const date = cell.dataset.date;
-            if (!date) continue;
-            const oldH = before.get(date);
-            if (oldH == null) continue;
-            const newH = cell.offsetHeight;
-            if (Math.abs(newH - oldH) < 4) continue;
-            try {
-                cell.setCssProps({ overflow: 'hidden' });
-                const anim = cell.animate(
-                    [{ height: `${oldH}px` }, { height: `${newH}px` }],
-                    { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
-                );
-                const cleanup = () => { cell.setCssProps({ overflow: '', height: '' }); };
-                anim.onfinish = cleanup;
-                anim.oncancel = cleanup;
-            } catch { /* ignore */ }
-        }
     }
 
     async renderWeekView(titleEl?: HTMLElement): Promise<void> {
@@ -1392,19 +1468,6 @@ export default class DaybleCalendarView extends ItemView {
             
             if (isToday) {
                 cell.addClass('dayble-current-day');
-                const searchBtn = dayHeader.createEl('button', { cls: 'dayble-day-search-btn' });
-                searchBtn.addClass('db-day-search-btn');
-                setIcon(searchBtn, 'focus');
-                searchBtn.onclick = (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    this.openTodayModal(fullDate);
-                    return false;
-                };
-                searchBtn.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); };
-                if (!this.plugin.settings.disableTouchSupport) {
-                    searchBtn.ontouchstart = (e) => { e.preventDefault(); e.stopPropagation(); };
-                }
             }
 
             const longContainer = cell.createDiv({ cls: 'dayble-long-container' });
@@ -1483,24 +1546,6 @@ export default class DaybleCalendarView extends ItemView {
             // Drag and Drop (reused optimized logic from month view)
             container.ondragover = (e) => { 
                 e.preventDefault();
-                const targetEvent = (e.target as HTMLElement).closest('.dayble-event');
-                const eventCount = container.querySelectorAll('.dayble-event').length;
-                if (targetEvent && targetEvent.parentElement === container && eventCount > 1) {
-                    const rect = targetEvent.getBoundingClientRect();
-                    const relativeY = e.clientY - rect.top;
-                    const eventHeight = rect.height;
-                    
-                    container.querySelectorAll('.dayble-drop-indicator').forEach(el => el.remove());
-                    
-                    const indicator = container.createDiv({ cls: 'dayble-drop-indicator' });
-                    if (relativeY < eventHeight / 2) {
-                        indicator.addClass('above');
-                        targetEvent.parentElement?.insertBefore(indicator, targetEvent);
-                    } else {
-                        indicator.addClass('below');
-                        targetEvent.after(indicator);
-                    }
-                }
             };
 
             container.ondragleave = (e) => { 
@@ -1511,8 +1556,6 @@ export default class DaybleCalendarView extends ItemView {
 
             container.ondrop = async (e) => {
                 e.preventDefault();
-                container.querySelectorAll('.dayble-drop-indicator').forEach(el => el.remove());
-                
                 const id = e.dataTransfer?.getData('text/plain');
                 if (!id || e.dataTransfer?.getData('dayble-source') !== 'calendar') return;
                 
@@ -1522,13 +1565,16 @@ export default class DaybleCalendarView extends ItemView {
                 const draggedContainer = draggedEl.closest('.dayble-event-container');
                 if (draggedContainer !== container) return;
                 
-                const targetEvent = (e.target as HTMLElement).closest('.dayble-event');
+                const placement = this.getDropPlacement(container);
+                container.querySelectorAll(':scope > .dayble-drop-indicator').forEach(el => el.remove());
+                
+                const targetEvent = placement.targetId
+                    ? Array.from(container.querySelectorAll<HTMLElement>('.dayble-event'))
+                        .find(el => el.dataset.id === placement.targetId) ?? null
+                    : null;
                 if (!targetEvent || targetEvent === draggedEl) return;
                 
-                const rect = targetEvent.getBoundingClientRect();
-                const relativeY = e.clientY - rect.top;
-                
-                if (relativeY < rect.height / 2) {
+                if (placement.insertBefore) {
                     container.insertBefore(draggedEl, targetEvent);
                 } else {
                     targetEvent.after(draggedEl);
@@ -1567,23 +1613,25 @@ export default class DaybleCalendarView extends ItemView {
                 });
                 
                 this.events = reorderedEvents;
-                await this.saveAllEntries();
+                void this.saveAllEntries().catch(() => new Notice('Failed to save event changes'));
+                e.stopPropagation();
             };
             
             // Drop on cell (move from holder or other day) — week view
-            cell.ondragover = (e) => { e.preventDefault(); cell.addClass('dayble-drag-over'); this.showDropPlaceholder(cell); };
+            cell.ondragover = (e) => { e.preventDefault(); cell.addClass('dayble-drag-over'); this.showDropIndicator(cell, e.target, e.clientY); };
             cell.ondragleave = (e) => {
                 if (e.relatedTarget && cell.contains(e.relatedTarget as Node)) return;
                 cell.removeClass('dayble-drag-over');
-                cell.querySelectorAll('.dayble-drop-placeholder').forEach(el => el.remove());
+                cell.querySelectorAll('.dayble-drop-placeholder, .dayble-drop-indicator').forEach(el => el.remove());
             };
             cell.ondrop = async (e) => {
                 e.preventDefault();
                 cell.removeClass('dayble-drag-over');
                 const id = e.dataTransfer?.getData('text/plain');
                 const src = e.dataTransfer?.getData('dayble-source');
-                if (!id) { this.clearDropPlaceholders(); return; };
+                if (!id) { this.clearDropIndicators(); return; };
                 const before = this._dragBeforeHeights ?? this.captureDayHeights();
+                const { targetId, insertBefore } = this.getDropPlacement(cell);
                 
                 if (src === 'holder') {
                     const hIdx = this.holderEvents.findIndex(ev => ev.id === id);
@@ -1597,9 +1645,10 @@ export default class DaybleCalendarView extends ItemView {
                         if (this.plugin.newEventsDefaultPinned()) evn.pinned = true;
                         this.reanchorRecurrence(evn);
                         this.events.push(evn);
-                        await this.saveAllEntries();
-                        await this.loadAllEntries();
+                        this.placeDroppedEvent(evn.id, fullDate, targetId, insertBefore);
+                        this.renderHolder();
                         await this.smoothRerenderAfterDrop(before);
+                        void this.saveAllEntries().catch(() => new Notice('Failed to save event changes'));
                         return;
                     }
                 } else if (src === 'calendar') {
@@ -1621,14 +1670,14 @@ export default class DaybleCalendarView extends ItemView {
                                  ev.endDate = fullDate;
                              }
                              this.reanchorRecurrence(ev, prevStart, id);
-                             await this.saveAllEntries();
-                             await this.loadAllEntries();
+                             this.placeDroppedEvent(ev.id, fullDate, targetId, insertBefore);
                              await this.smoothRerenderAfterDrop(before);
+                             void this.saveAllEntries().catch(() => new Notice('Failed to save event changes'));
                              return;
                          }
                      }
                 }
-                this.clearDropPlaceholders();
+                this.clearDropIndicators();
             };
 
             // Interactions
@@ -1905,19 +1954,6 @@ export default class DaybleCalendarView extends ItemView {
             }
             if (isToday) {
                 cell.addClass('dayble-current-day');
-                const searchBtn = dayHeader.createEl('button', { cls: 'dayble-day-search-btn' });
-                searchBtn.addClass('db-day-search-btn');
-                setIcon(searchBtn, 'focus');
-                searchBtn.onclick = (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    this.openTodayModal(fullDate);
-                    return false;
-                };
-                searchBtn.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); };
-                if (!this.plugin.settings.disableTouchSupport) {
-                    searchBtn.ontouchstart = (e) => { e.preventDefault(); e.stopPropagation(); };
-                }
             }
             const longContainer = cell.createDiv({ cls: 'dayble-long-container' });
             longContainer.addClass('db-long-container');
@@ -1994,31 +2030,6 @@ export default class DaybleCalendarView extends ItemView {
             // Allow reordering events within the container
             container.ondragover = (e) => { 
                 e.preventDefault();
-                
-                // Show drop position indicator only if there are multiple events
-                const targetEvent = (e.target as HTMLElement).closest('.dayble-event');
-                const eventCount = container.querySelectorAll('.dayble-event').length;
-                if (targetEvent && targetEvent.parentElement === container && eventCount > 1) {
-                    // Get the vertical position within the target event
-                    const rect = targetEvent.getBoundingClientRect();
-                    const relativeY = e.clientY - rect.top;
-                    const eventHeight = rect.height;
-                    
-                    // Remove all existing drop indicators
-                    container.querySelectorAll('.dayble-drop-indicator').forEach(el => el.remove());
-                    
-                    // Add indicator above or below based on mouse position
-                    const indicator = container.createDiv({ cls: 'dayble-drop-indicator' });
-                    if (relativeY < eventHeight / 2) {
-                        // Drop above
-                        indicator.addClass('above');
-                        targetEvent.parentElement?.insertBefore(indicator, targetEvent);
-                    } else {
-                        // Drop below
-                        indicator.addClass('below');
-                        targetEvent.after(indicator);
-                    }
-                }
             };
             container.ondragleave = (e) => { 
                 // Only remove indicators if we're truly leaving the container
@@ -2028,9 +2039,6 @@ export default class DaybleCalendarView extends ItemView {
             };
             container.ondrop = async (e) => {
                 e.preventDefault();
-                // Remove drop indicator
-                container.querySelectorAll('.dayble-drop-indicator').forEach(el => el.remove());
-                
                 const id = e.dataTransfer?.getData('text/plain');
                 const src = e.dataTransfer?.getData('dayble-source');
                 if (!id || src !== 'calendar') return; // Only reorder calendar events, not from holder
@@ -2043,19 +2051,19 @@ export default class DaybleCalendarView extends ItemView {
                 const draggedContainer = draggedEl.closest('.dayble-event-container');
                 if (draggedContainer !== container) return;
                 
+                const placement = this.getDropPlacement(container);
+                container.querySelectorAll(':scope > .dayble-drop-indicator').forEach(el => el.remove());
+                
                 // Find target event to insert before/after
-                const targetEvent = (e.target as HTMLElement).closest('.dayble-event');
+                const targetEvent = placement.targetId
+                    ? Array.from(container.querySelectorAll<HTMLElement>('.dayble-event'))
+                        .find(el => el.dataset.id === placement.targetId) ?? null
+                    : null;
                 if (!targetEvent || targetEvent === draggedEl) return;
                 
-                const rect = targetEvent.getBoundingClientRect();
-                const relativeY = e.clientY - rect.top;
-                const eventHeight = rect.height;
-                
-                if (relativeY < eventHeight / 2) {
-                    // Insert before
+                if (placement.insertBefore) {
                     container.insertBefore(draggedEl, targetEvent);
                 } else {
-                    // Insert after
                     targetEvent.after(draggedEl);
                 }
                 
@@ -2099,9 +2107,8 @@ export default class DaybleCalendarView extends ItemView {
                 });
                 
                 this.events = reorderedEvents;
-                
-                // Save the updated order
-                await this.saveAllEntries();
+                void this.saveAllEntries().catch(() => new Notice('Failed to save event changes'));
+                e.stopPropagation();
             };
             
             cell.onclick = async (ev) => {
@@ -2141,12 +2148,12 @@ export default class DaybleCalendarView extends ItemView {
             }
             cell.ondragover = (e) => { 
                 if (shouldApplyPastBehavior && pastBehavior === 'show-image') return;
-                e.preventDefault(); cell.addClass('dayble-drag-over'); this.showDropPlaceholder(cell); 
+                e.preventDefault(); cell.addClass('dayble-drag-over'); this.showDropIndicator(cell, e.target, e.clientY); 
             };
             cell.ondragleave = (e) => {
                 if (e.relatedTarget && cell.contains(e.relatedTarget as Node)) return;
                 cell.removeClass('dayble-drag-over');
-                cell.querySelectorAll('.dayble-drop-placeholder').forEach(el => el.remove());
+                cell.querySelectorAll('.dayble-drop-placeholder, .dayble-drop-indicator').forEach(el => el.remove());
             };
             cell.ondrop = async (e) => {
                 if (shouldApplyPastBehavior && pastBehavior === 'show-image') return;
@@ -2154,8 +2161,9 @@ export default class DaybleCalendarView extends ItemView {
                 cell.removeClass('dayble-drag-over');
                 const id = e.dataTransfer?.getData('text/plain');
                 const src = e.dataTransfer?.getData('dayble-source');
-                if (!id) { this.clearDropPlaceholders(); return; }
+                if (!id) { this.clearDropIndicators(); return; }
                 const before = this._dragBeforeHeights ?? this.captureDayHeights();
+                const { targetId, insertBefore } = this.getDropPlacement(cell);
                 try {
                     if (src === 'holder') {
                         const hIdx = this.holderEvents.findIndex(ev => ev.id === id);
@@ -2169,9 +2177,10 @@ export default class DaybleCalendarView extends ItemView {
                             if (this.plugin.newEventsDefaultPinned()) evn.pinned = true;
                             this.reanchorRecurrence(evn);
                             this.events.push(evn);
-                            await this.saveAllEntries();
+                            this.placeDroppedEvent(evn.id, fullDate, targetId, insertBefore);
                             this.renderHolder();
                             await this.smoothRerenderAfterDrop(before);
+                            void this.saveAllEntries().catch(() => new Notice('Failed to save event changes'));
                             return;
                         }
                     } else {
@@ -2190,16 +2199,19 @@ export default class DaybleCalendarView extends ItemView {
                                 ev.endDate = fullDate;
                             }
                             this.reanchorRecurrence(ev, prevStart, id);
-                            await this.saveAllEntries();
+                            this.placeDroppedEvent(ev.id, fullDate, targetId, insertBefore);
                         }
                     }
                     this.renderHolder();
                     await this.smoothRerenderAfterDrop(before);
+                    void this.saveAllEntries().catch(() => new Notice('Failed to save event changes'));
                 } catch {
                     new Notice('Failed to save event changes');
                 }
             };
         }
+        // Apply cell height and fade state before paint so re-renders never blink it away.
+        this.syncDayCellOverflow();
         // Defer long event positioning until layout settles
         // Prepare overlay for long events; hide it until positions are computed
         if (!this._longOverlayEl || !this._longOverlayEl.isConnected) {
@@ -3619,28 +3631,8 @@ export default class DaybleCalendarView extends ItemView {
             }
         });
 
-        const updateNormalEventMargins = () => {
-            cells.forEach(cell => {
-                const container = cell.querySelector('.dayble-event-container');
-                if (container) {
-                    const maxH = this.plugin.settings.dayCellMaxHeight ?? 0;
-                    if (maxH > 0) {
-                        (cell).setCssProps({ '--dayble-cell-max-height': `${maxH}px` });
-                        (cell).addClass('dayble-cell-max');
-                        container.removeClass('dayble-overflow-visible');
-                        container.addClass('dayble-scroll-y', 'dayble-scroll-x-hidden');
-                    } else {
-                        (cell).style.removeProperty('--dayble-cell-max-height');
-                        (cell).removeClass('dayble-cell-max');
-                        container.removeClass('dayble-scroll-y', 'dayble-scroll-x-hidden');
-                        container.addClass('dayble-overflow-visible');
-                    }
-                }
-            });
-        };
-
         // Initial update
-        updateNormalEventMargins();
+        this.syncDayCellOverflow(cells);
 
         // If any long event items have zero width, layout wasn't ready yet — retry once more
         const hasZeroWidth = Array.from(this._longEls.values()).some(el => el.isConnected && el.offsetWidth === 0);
@@ -4193,7 +4185,7 @@ export default class DaybleCalendarView extends ItemView {
             if (di && di.parentElement) di.remove();
             (item as HTMLElement & { __dragImg?: HTMLElement }).__dragImg = undefined;
             this.isDragging = false;
-            this.clearDropPlaceholders();
+            this.clearDropIndicators();
         };
 
         // Touch drag support for mobile (month/week view)
@@ -4218,7 +4210,7 @@ export default class DaybleCalendarView extends ItemView {
                 item.removeClass('dayble-dragging');
                 this.isDragging = false;
                 this.gridEl.querySelectorAll('.dayble-drag-over').forEach(el => el.removeClass('dayble-drag-over'));
-                this.clearDropPlaceholders();
+                this.clearDropIndicators();
             };
 
             item.addEventListener('touchstart', (e: TouchEvent) => {
@@ -4274,9 +4266,9 @@ export default class DaybleCalendarView extends ItemView {
                 const cell = target?.closest('[data-date]');
                 if (cell) {
                     (cell as HTMLElement).addClass('dayble-drag-over');
-                    this.showDropPlaceholder(cell as HTMLElement);
+                    this.showDropIndicator(cell as HTMLElement);
                 } else {
-                    this.clearDropPlaceholders();
+                    this.clearDropIndicators();
                 }
             }, { passive: false });
 
@@ -4302,7 +4294,7 @@ export default class DaybleCalendarView extends ItemView {
                     const before = this._dragBeforeHeights ?? this.captureDayHeights();
                     try {
                         const idx = this.events.findIndex(event => event.id === ev.id || event.id === baseIdOf(ev.id));
-                        if (idx === -1) { this.clearDropPlaceholders(); return; }
+                        if (idx === -1) { this.clearDropIndicators(); return; }
                         const original = this.events[idx];
                         const updated = JSON.parse(JSON.stringify(original));
                         if (original.startDate && original.endDate && original.startDate !== original.endDate) {
@@ -4317,8 +4309,8 @@ export default class DaybleCalendarView extends ItemView {
                         }
                         this.reanchorRecurrence(updated, original.startDate || original.date, ev.id);
                         this.events[idx] = updated;
-                        await this.saveAllEntries();
                         await this.smoothRerenderAfterDrop(before);
+                        void this.saveAllEntries().catch(() => new Notice('Failed to save event changes'));
                     } catch { /* intentional */ }
                 })();
             }, { passive: false });
@@ -4483,7 +4475,7 @@ export default class DaybleCalendarView extends ItemView {
                 if (di && di.parentElement) di.remove();
                 (item as HTMLElement & { __dragImg?: HTMLElement }).__dragImg = undefined;
                 this.isDragging = false;
-                this.clearDropPlaceholders();
+                this.clearDropIndicators();
             };
             list.appendChild(item);
         });

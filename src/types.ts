@@ -97,6 +97,7 @@ export interface DaybleSettings {
     hiddenViews?: Array<'Month' | 'Week' | '3day' | 'Day' | 'Agenda'>;
     eventTitleFontSize?: number; // em, font size of event titles
     eventDescFontSize?: number; // em, font size of event descriptions
+    eventDescOpacity?: number; // 0-1, opacity of event descriptions
     timeFormat?: '24h' | '12h' | 'system';
     holderOpen?: boolean;
     holderWidth?: number; // in pixels
@@ -111,6 +112,9 @@ export interface DaybleSettings {
     eventShape?: DaybleShape; // corner shape of events
     dayCellShape?: DaybleShape; // corner shape of day cells
     dayCellRadius?: number; // px, controls day cell border radius
+    dayCellPadding?: number; // px, legacy single day cell padding fallback
+    dayCellPaddingVertical?: number; // px, controls day cell vertical padding
+    dayCellPaddingHorizontal?: number; // px, controls day cell horizontal padding
     eventVerticalPadding?: number; // px, controls event vertical padding
     eventHorizontalPadding?: number; // px, controls event horizontal padding
     eventIconGap?: number; // px, space between the event icon and its text
@@ -125,7 +129,8 @@ export interface DaybleSettings {
     userCustomSwatches?: { name: string, color: string, textColor?: string }[];
     defaultColorsFolded?: boolean;
     customSwatchesFolded?: boolean;
-    dayCellMaxHeight?: number;
+    dayCellHeight?: number; // px, constant min/max height of day cells
+    dayCellMaxHeight?: number; // px, legacy fallback for dayCellHeight
     dayCellMinWidth?: number;
     dayNumberOpacity?: number; // 0-1, opacity applied to day numbers in the calendar
     holderPlacement?: 'left' | 'right' | 'hidden';
@@ -191,6 +196,7 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     weekDescAlign: 'inherit',
     eventTitleFontSize: 0.9,
     eventDescFontSize: 0.85,
+    eventDescOpacity: 0.8,
     timeFormat: '12h',
     holderOpen: true,
     weeklyNotesHeight: 200,
@@ -202,6 +208,9 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     eventShape: 'round',
     dayCellShape: 'round',
     dayCellRadius: 8,
+    dayCellPadding: 8,
+    dayCellPaddingVertical: 8,
+    dayCellPaddingHorizontal: 8,
     eventVerticalPadding: 8,
     eventHorizontalPadding: 12,
     eventIconGap: 6,
@@ -214,6 +223,7 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     replaceDefaultSwatches: false,
     defaultColorsFolded: true,
     customSwatchesFolded: false,
+    dayCellHeight: 160,
     dayCellMaxHeight: 0,
     dayCellMinWidth: 0,
     dayNumberOpacity: 1,
