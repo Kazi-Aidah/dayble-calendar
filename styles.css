@@ -648,13 +648,19 @@ body.is-mobile .dayble-calendar {
     display: flex;
     flex-direction: column;
     position: relative;
-    transition: filter 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
+    transition: filter 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, padding-bottom 0.2s ease;
     filter: brightness(1);
 }
 
 .dayble-month-mode .dayble-day {
     min-height: var(--dayble-cell-height, 160px);
     max-height: var(--dayble-cell-height, 160px);
+}
+
+@property --dayble-fade-bottom {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
 }
 
 .dayble-month-mode .dayble-day .dayble-event-container {
@@ -674,10 +680,19 @@ body.is-mobile .dayble-calendar {
         #000 calc(100% - var(--dayble-fade-bottom)),
         transparent 100%
     );
+    transition: --dayble-fade-bottom 0.25s ease !important;
 }
 
 .dayble-month-mode .dayble-day .dayble-event-container.dayble-scroll-fade-bottom {
     --dayble-fade-bottom: 24px;
+}
+
+.dayble-month-mode .dayble-day:has(.dayble-event-container.dayble-scroll-fade) {
+    padding-bottom: 0 !important;
+}
+
+.dayble-month-mode .dayble-day:has(.dayble-event-container.dayble-scroll-fade) .dayble-event-container > .dayble-event:last-of-type {
+    margin-bottom: calc(1px + var(--day-cell-padding-vertical, 8px));
 }
 
 .dayble-day:hover {
