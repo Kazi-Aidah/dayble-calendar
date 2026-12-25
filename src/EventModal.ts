@@ -1,9 +1,10 @@
 import { App, Modal, Notice, moment, setIcon, setTooltip } from 'obsidian';
 import type DaybleCalendarPlugin from './plugin';
-import type { DaybleEvent, EventCategory, EventRecurrence } from './types';
+import type { DaybleEvent, EventCategory, EventRecurrence, RecurrenceEditScope } from './types';
 import { DEFAULT_SETTINGS } from './types';
 import { resolveNoteFile } from './utils';
 import EventRepeatModal from './EventRepeatModal';
+import { describeRecurrence, normalizeRecurrence } from './recurrence';
 import EventPaletteModal from './modals/EventPaletteModal';
 
 export default class EventModal extends Modal {
@@ -13,7 +14,7 @@ export default class EventModal extends Modal {
     endDate?: string;
     defaultStartTime?: string;
     defaultEndTime?: string;
-    onSubmit: (ev: Partial<DaybleEvent>) => Promise<void>;
+    onSubmit: (ev: Partial<DaybleEvent>, scope?: RecurrenceEditScope) => Promise<void>;
     onDelete: () => Promise<void>;
     icon?: string;
     selectedColor?: string;
@@ -23,6 +24,8 @@ export default class EventModal extends Modal {
     isPinned: boolean = false;
     selectedLayout?: string;
     recurrence: EventRecurrence = { type: 'none' };
+    occurrenceDate?: string;
+    editScope: RecurrenceEditScope = 'occurrence';
     _suggestionKeydownHandler?: (e: KeyboardEvent) => void;
 
     constructor(
@@ -33,8 +36,9 @@ export default class EventModal extends Modal {
         endDate: string | undefined,
         defaultStartTime: string | undefined,
         defaultEndTime: string | undefined,
-        onSubmit: (ev: Partial<DaybleEvent>) => Promise<void>,
-        onDelete: () => Promise<void>
+        onSubmit: (ev: Partial<DaybleEvent>, scope?: RecurrenceEditScope) => Promise<void>,
+        onDelete: () => Promise<void>,
+        occurrenceDate?: string
     ) {
         super(app);
         this.plugin = plugin;
@@ -52,33 +56,15 @@ export default class EventModal extends Modal {
         this.selectedCategoryId = ev?.categoryId;
         this.isPinned = ev?.pinned ?? false;
         this.selectedLayout = ev?.settings?.layout;
-        this.recurrence = ev?.recurrence || { type: 'none' };
+        this.occurrenceDate = occurrenceDate;
+        const baseRecurrence = ev?.recurrence ? JSON.parse(JSON.stringify(ev.recurrence)) as EventRecurrence : { type: 'none' as const };
+        this.recurrence = baseRecurrence.type === 'none'
+            ? baseRecurrence
+            : normalizeRecurrence(baseRecurrence, baseRecurrence.startDate || ev?.startDate || ev?.date);
     }
 
     getRecurrenceText(rec: EventRecurrence): string {
-        if (!rec || rec.type === 'none') return 'Never Repeat';
-        let text = '';
-        if (rec.type === 'daily') text = `Repeat every ${rec.interval || 1} day${(rec.interval || 1) > 1 ? 's' : ''}`;
-        else if (rec.type === 'weekly') {
-            const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-            const selectedDays = (rec.daysOfWeek || []).map(i => days[i]).join(', ');
-            text = `Repeat every ${rec.interval || 1} week${(rec.interval || 1) > 1 ? 's' : ''}${selectedDays ? ' on ' + selectedDays : ''}`;
-        }
-        else if (rec.type === 'monthly') {
-            if (rec.monthlyMode === 'days') {
-                const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-                const selectedDays = (rec.daysOfWeek || []).map(i => days[i]).join(', ');
-                text = `Repeat every month on ${selectedDays || 'weekdays'}`;
-            } else {
-                text = `Repeat every month on date ${rec.monthDate || 1}`;
-            }
-        }
-        else if (rec.type === 'yearly') text = 'Repeat every year';
-
-        if (rec.endDate) {
-            text += ` until ${rec.endDate}`;
-        }
-        return text || 'Never Repeat';
+        return describeRecurrence(rec);
     }
 
     createCustomTimeInput(parent: HTMLElement, initialValue: string, format: '12h' | '24h', onChange?: () => void) {
@@ -533,8 +519,8 @@ export default class EventModal extends Modal {
         repeatSelect.addClass('db-select');
 
         const repeatTypeOptions: Array<{ value: string, label: string }> = [
-            { value: 'none', label: 'Never Repeat' },
-            { value: 'daily', label: 'Repeat everyday' },
+            { value: 'none', label: 'Never repeat' },
+            { value: 'daily', label: 'Repeat daily' },
             { value: 'weekly', label: 'Repeat weekly' },
             { value: 'monthly', label: 'Repeat monthly' },
             { value: 'yearly', label: 'Repeat yearly' },
@@ -568,6 +554,28 @@ export default class EventModal extends Modal {
                 () => { renderRepeatSelect(); }
             ).open();
         };
+
+        if (this.occurrenceDate) {
+            const scopeGroup = rightCol.createDiv({ cls: 'dayble-modal-field dayble-edit-scope-field' });
+            scopeGroup.createSpan({ text: 'Apply to', cls: 'dayble-modal-label' });
+            const scopeSelect = scopeGroup.createEl('select', { cls: 'dayble-input dayble-edit-scope-select' });
+            scopeSelect.addClass('db-select');
+            scopeSelect.createEl('option', { value: 'occurrence', text: 'This occurrence only' });
+            scopeSelect.createEl('option', { value: 'future', text: 'This and future events' });
+            scopeSelect.createEl('option', { value: 'all', text: 'All events' });
+            scopeSelect.value = 'occurrence';
+            const scopeHint = scopeGroup.createDiv({ cls: 'dayble-repeat-scope-hint' });
+            const updateScope = () => {
+                this.editScope = scopeSelect.value as RecurrenceEditScope;
+                const occurrenceOnly = this.editScope === 'occurrence';
+                repeatSelect.disabled = occurrenceOnly;
+                scopeHint.setText(occurrenceOnly
+                    ? 'Repeat settings apply to the whole series.'
+                    : 'Repeat settings apply to the selected events.');
+            };
+            scopeSelect.onchange = updateScope;
+            updateScope();
+        }
 
         syncDurationState();
 
@@ -668,9 +676,15 @@ export default class EventModal extends Modal {
             if (payload.recurrence && payload.recurrence.type !== 'none' && !payload.recurrence.startDate) {
                 payload.recurrence.startDate = startDate.value || this.date;
             }
+            const effectiveScope: RecurrenceEditScope = this.occurrenceDate ? this.editScope : 'all';
+            if (effectiveScope === 'occurrence') {
+                payload.recurrence = { type: 'none' };
+            } else if (payload.recurrence && payload.recurrence.type !== 'none') {
+                payload.recurrence = normalizeRecurrence(payload.recurrence, startDate.value || this.date);
+            }
 
             try {
-                await this.onSubmit(payload);
+                await this.onSubmit(payload, effectiveScope);
                 this.close();
             } catch (e) { /* intentional */
                 isSaving = false;

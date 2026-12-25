@@ -252,13 +252,13 @@ export default class TodayModal extends Modal {
                                 this.dragEl = item;
                                 this.dragDuration = 60;
                                 item.addClass('dragging');
-                            }, 300);
+                            }, 450);
                         }, { passive: true });
                         item.addEventListener('touchmove', (e: TouchEvent) => {
                             const t = e.touches[0];
                             if (!t) return;
                             if (!allDayTouchDragging) {
-                                if (allDayTouchTimer !== null && Math.hypot(t.clientX - allDayTouchStartX, t.clientY - allDayTouchStartY) > 8) {
+                                if (allDayTouchTimer !== null && Math.hypot(t.clientX - allDayTouchStartX, t.clientY - allDayTouchStartY) > 5) {
                                     clearAllDayTouchTimer();
                                 }
                                 return;
@@ -477,13 +477,13 @@ export default class TodayModal extends Modal {
                                 this.dragEl = item;
                                 this.dragDuration = 60;
                                 item.addClass('dragging');
-                            }, 300);
+                            }, 450);
                         }, { passive: true });
                         item.addEventListener('touchmove', (e: TouchEvent) => {
                             const t = e.touches[0];
                             if (!t) return;
                             if (!singleAllDayTouchDragging) {
-                                if (singleAllDayTouchTimer !== null && Math.hypot(t.clientX - singleAllDayTouchStartX, t.clientY - singleAllDayTouchStartY) > 8) {
+                                if (singleAllDayTouchTimer !== null && Math.hypot(t.clientX - singleAllDayTouchStartX, t.clientY - singleAllDayTouchStartY) > 5) {
                                     clearSingleAllDayTouchTimer();
                                 }
                                 return;
@@ -839,7 +839,6 @@ export default class TodayModal extends Modal {
             let startY = 0;
             const cleanup = () => {
                 if (timer) { clearTimeout(timer); timer = null; }
-                element.removeClass('dayble-long-press-pending');
                 element.removeEventListener('touchmove', onMove);
                 element.removeEventListener('touchend', onEnd);
                 element.removeEventListener('touchcancel', onCancel);
@@ -847,7 +846,7 @@ export default class TodayModal extends Modal {
             const onMove = (me: TouchEvent) => {
                 const mt = me.touches[0];
                 if (!mt) return;
-                if (Math.hypot(mt.clientX - startX, mt.clientY - startY) > 8) cleanup();
+                if (Math.hypot(mt.clientX - startX, mt.clientY - startY) > 5) cleanup();
             };
             const onEnd = () => cleanup();
             const onCancel = () => cleanup();
@@ -859,12 +858,11 @@ export default class TodayModal extends Modal {
                 cleanup();
                 startX = t.clientX;
                 startY = t.clientY;
-                element.addClass('dayble-long-press-pending');
                 timer = setTimeout(() => {
                     timer = null;
                     cleanup();
                     onActivate(startX, startY);
-                }, 400);
+                }, 450);
                 element.addEventListener('touchmove', onMove, { passive: true });
                 element.addEventListener('touchend', onEnd, { passive: true });
                 element.addEventListener('touchcancel', onCancel, { passive: true });
@@ -1629,10 +1627,7 @@ export default class TodayModal extends Modal {
                                 try {
                                     const evIdx = (this.view?.events || []).findIndex((event: DaybleEvent) => event.id === ev.id || event.id === baseIdOf(ev.id));
                                     if (evIdx !== -1 && this.view) {
-                                        const updatedEv = JSON.parse(JSON.stringify(this.view.events[evIdx]));
-                                        updatedEv.time = newTimeRange;
-                                        updatedEv.endDate = newEndDate;
-                                        this.view.events[evIdx] = updatedEv;
+                                        this.view.updateEventTime(ev, newTimeRange, newEndDate);
                                         await this.view.saveAllEntries();
                                         await this.view.render();
                                         this.onOpen();
@@ -1718,14 +1713,14 @@ export default class TodayModal extends Modal {
                                     this.dragOffsetY = t.clientY - item.getBoundingClientRect().top;
                                     this.dragDuration = endTotal - startTotal;
                                     item.addClass('dragging');
-                                }, 300);
+                                }, 450);
                             }, { passive: true });
 
                             item.addEventListener('touchmove', (e: TouchEvent) => {
                                 const t = e.touches[0];
                                 if (!t) return;
                                 if (!touchDragStarted || !this.dragId) {
-                                    if (touchDragTimer !== null && Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 8) {
+                                    if (touchDragTimer !== null && Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 5) {
                                         clearTouchDragTimer();
                                     }
                                     return;
@@ -1883,10 +1878,7 @@ export default class TodayModal extends Modal {
                                         try {
                                             const evIdx = (this.view?.events || []).findIndex((event: DaybleEvent) => event.id === ev.id || event.id === baseIdOf(ev.id));
                                             if (evIdx !== -1 && this.view) {
-                                                const updatedEv = JSON.parse(JSON.stringify(this.view.events[evIdx]));
-                                                updatedEv.time = `${newStartTime}-${newEndTime}`;
-                                                updatedEv.endDate = newEndDate;
-                                                this.view.events[evIdx] = updatedEv;
+                                                this.view.updateEventTime(ev, `${newStartTime}-${newEndTime}`, newEndDate);
                                                 await this.view.saveAllEntries();
                                                 await this.view.render();
                                                 this.onOpen();

@@ -2,7 +2,6 @@ import { App, PluginSettingTab, Setting, SliderComponent, Notice, setIcon, TFold
 import type { DaybleSettings, EventCategory } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
 import { chooseTextColor, randomId, addTouchDragListeners, formatEventTimeRange } from '../utils';
-import { VIEW_TYPE } from '../constants';
 import ChangelogModal from '../modals/ChangelogModal';
 import ConfirmModal from '../modals/ConfirmModal';
 import FolderSuggestModal from '../modals/FolderSuggestModal';
@@ -107,7 +106,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
     EventStyleSettingsModal?: EventStyleSettingsModalCtor;
     _activeTab: SettingsTabId = 'general';
     _searchIndex?: SettingsSearchEntry[];
-    _stylingOverrideOpen = { styling: false, day: false, week: false, agenda: false, list: false };
+    _stylingOverrideOpen = { styling: false, day: false, week: false, agenda: false, list: false, timeline: false };
     _generalSectionOpen: Record<string, boolean> = {
         basics: true,
         views: false,
@@ -330,12 +329,13 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
     private openSectionsForSearchEntry(entry: SettingsSearchEntry): void {
         const section = entry.sectionTitle || entry.name;
-        if (section === 'Styling overrides' || section === 'Day styling' || section === 'Week styling' || section === 'Agenda styling' || section === 'List styling') {
+        if (section === 'Styling overrides' || section === 'Day styling' || section === 'Week styling' || section === 'Agenda styling' || section === 'List styling' || section === 'Timeline styling') {
             this._stylingOverrideOpen.styling = true;
             if (section === 'Day styling') this._stylingOverrideOpen.day = true;
             if (section === 'Week styling') this._stylingOverrideOpen.week = true;
             if (section === 'Agenda styling') this._stylingOverrideOpen.agenda = true;
             if (section === 'List styling') this._stylingOverrideOpen.list = true;
+            if (section === 'Timeline styling') this._stylingOverrideOpen.timeline = true;
             return;
         }
         const generalKey = GENERAL_SECTION_TITLE_KEYS[section];
@@ -472,6 +472,43 @@ export default class DaybleSettingTab extends PluginSettingTab {
                         await view?.render();
                     });
             });
+
+        const weekendSetting = new Setting(containerEl)
+            .setName('Weekend days')
+            .setDesc('Days of the week shown as weekends.');
+        const weekendWrap = weekendSetting.controlEl.createDiv({
+            cls: 'dayble-weekend-days',
+            attr: { role: 'group', 'aria-label': 'Weekend days' }
+        });
+        const weekendLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const selectedWeekends = new Set(
+            (this.plugin.settings.weekendDays ?? DEFAULT_SETTINGS.weekendDays ?? [0, 6])
+                .filter(day => Number.isInteger(day) && day >= 0 && day <= 6)
+        );
+        weekendLabels.forEach((label, day) => {
+            const btn = weekendWrap.createEl('button', {
+                cls: 'dayble-weekend-day-btn',
+                text: label,
+                attr: {
+                    type: 'button',
+                    'aria-pressed': String(selectedWeekends.has(day)),
+                    'aria-label': `${label} as weekend`
+                }
+            });
+            if (selectedWeekends.has(day)) btn.addClass('is-active');
+            btn.onclick = async () => {
+                if (selectedWeekends.has(day)) selectedWeekends.delete(day);
+                else selectedWeekends.add(day);
+                this.plugin.settings.weekendDays = [0, 1, 2, 3, 4, 5, 6].filter(d => selectedWeekends.has(d));
+                const active = selectedWeekends.has(day);
+                btn.setAttr('aria-pressed', String(active));
+                if (active) btn.addClass('is-active');
+                else btn.removeClass('is-active');
+                await this.plugin.saveSettings();
+                const view = this.plugin.getCalendarView();
+                await view?.render();
+            };
+        });
 
         new Setting(containerEl)
             .setName('Time format')
@@ -811,8 +848,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
         new Setting(containerEl).setName('Context menu').setHeading();
 
         new Setting(containerEl)
-            .setName('Show copy text option')
-            .setDesc('Show copy text in the event context menu.')
+            .setName('Show copy event text option')
+            .setDesc('Show copy event text in the event context menu.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.showCopyTextOption ?? false)
                     .onChange(async v => {
@@ -854,6 +891,32 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 t.setValue(this.plugin.settings.onlyShowPinnedEventsAgenda ?? false)
                     .onChange(async v => {
                         this.plugin.settings.onlyShowPinnedEventsAgenda = v;
+                        await this.plugin.saveSettings();
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            });
+
+        new Setting(containerEl)
+            .setName('Only show pinned events in list view')
+            .setDesc('Show only pinned events in list view.')
+            .addToggle(t => {
+                t.setValue(this.plugin.settings.onlyShowPinnedEventsList ?? false)
+                    .onChange(async v => {
+                        this.plugin.settings.onlyShowPinnedEventsList = v;
+                        await this.plugin.saveSettings();
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            });
+
+        new Setting(containerEl)
+            .setName('Only show pinned events in timeline view')
+            .setDesc('Show only pinned events in timeline view.')
+            .addToggle(t => {
+                t.setValue(this.plugin.settings.onlyShowPinnedEventsTimeline ?? false)
+                    .onChange(async v => {
+                        this.plugin.settings.onlyShowPinnedEventsTimeline = v;
                         await this.plugin.saveSettings();
                         const view = this.plugin.getCalendarView();
                         await view?.render();
@@ -1146,48 +1209,8 @@ export default class DaybleSettingTab extends PluginSettingTab {
             });
 
         new Setting(containerEl)
-            .setName('Copy calendar as Markdown')
-            .setDesc('Add a header button to copy as Markdown.')
-            .addToggle(t => {
-                t.setValue(this.plugin.settings.showCopyCalendarIcon ?? false)
-                    .onChange(async value => {
-                        this.plugin.settings.showCopyCalendarIcon = value;
-                        await this.plugin.saveSettings();
-                        const view = this.plugin.getCalendarView();
-                        if (view && view.updateCopyCalendarButtonVisibility) {
-                            view.updateCopyCalendarButtonVisibility();
-                        }
-                    });
-            });
-
-        new Setting(containerEl)
-            .setName('Save view as image')
-            .setDesc('Add a header button to save as image.')
-            .addToggle(t => {
-                t.setValue(this.plugin.settings.showSaveImageIcon ?? false)
-                    .onChange(async value => {
-                        this.plugin.settings.showSaveImageIcon = value;
-                        await this.plugin.saveSettings();
-
-                        if (value) {
-                            imageFolderSetting.settingEl.show();
-                        } else {
-                            imageFolderSetting.settingEl.hide();
-                        }
-
-                        const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE);
-                        for (const leaf of leaves) {
-                            const view = leaf.view as { updateCopyCalendarButtonVisibility?: () => void };
-                            if (view.updateCopyCalendarButtonVisibility) {
-                                view.updateCopyCalendarButtonVisibility();
-                            }
-                        }
-                    });
-            });
-
-        const imageFolderSetting = new Setting(containerEl)
-            .setName('Save image folder')
-            .setDesc('Folder for saved calendar images.')
+            .setName('Save calendar image to folder')
+            .setDesc('Folder for calendar images saved from the header ellipsis menu.')
             .addButton(b => {
                 b.setButtonText(this.plugin.settings.saveImageFolder?.trim() ? this.plugin.settings.saveImageFolder : 'Root')
                     .onClick(() => {
@@ -1203,11 +1226,6 @@ export default class DaybleSettingTab extends PluginSettingTab {
                         }).open();
                     });
             });
-
-        // Initial visibility
-        if (!this.plugin.settings.showSaveImageIcon) {
-            imageFolderSetting.settingEl.hide();
-        }
 
         // ---- Edit commands modal ----
         new Setting(containerEl)
@@ -1305,6 +1323,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     'Latest release notes',
                     'Storage folder',
                     'Week start day',
+                    'Weekend days',
                     'Time format',
                     'Replace new tab with calendar'
                 ]
@@ -1342,7 +1361,9 @@ export default class DaybleSettingTab extends PluginSettingTab {
                         settings: [
                             'Only show pinned events in month view',
                             'Only show pinned events in week view',
-                            'Only show pinned events in agenda view'
+                            'Only show pinned events in agenda view',
+                            'Only show pinned events in list view',
+                            'Only show pinned events in timeline view'
                         ]
                     }
                 ]
@@ -1399,12 +1420,10 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     {
                         heading: 'Other',
                         settings: [
-                            'Show copy text option',
+                            'Show copy event text option',
                             'Open Daily Notes on date click',
                             'Disable touch support',
-                            'Copy calendar as Markdown',
-                            'Save view as image',
-                            'Save image folder'
+                            'Save calendar image to folder'
                         ]
                     }
                 ]
@@ -1700,7 +1719,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
             onChange: (v: number) => void | Promise<void>
         ) => {
             let slider: SliderComponent;
-            new Setting(containerEl)
+            const setting = new Setting(containerEl)
                 .setName(name)
                 .setDesc(desc)
                 .addSlider(s => {
@@ -1718,6 +1737,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
                             void onChange(defaultValue);
                         });
                 });
+            return setting;
         };
 
         new Setting(containerEl)
@@ -2143,9 +2163,31 @@ export default class DaybleSettingTab extends PluginSettingTab {
             ? this.plugin.settings.dayCellMaxHeight
             : DEFAULT_SETTINGS.dayCellHeight;
 
-        addSliderWithReset(
+        let dayCellHeightSetting: Setting | undefined;
+        const updateDayCellHeightDimmed = () => {
+            const isFixed = (this.plugin.settings.dayCellHeightMode ?? 'fixed') === 'fixed';
+            dayCellHeightSetting?.settingEl.toggleClass('dayble-setting-dimmed', !isFixed);
+        };
+
+        new Setting(containerEl)
+            .setName('Day cell height mode')
+            .setDesc('Fixed heights scroll extra events; adjust lets events grow the day cell.')
+            .addDropdown(d => {
+                d.addOption('fixed', 'Fixed height')
+                    .addOption('auto', 'Events adjust day cell height')
+                    .setValue(this.plugin.settings.dayCellHeightMode ?? 'fixed')
+                    .onChange(async v => {
+                        this.plugin.settings.dayCellHeightMode = v as 'fixed' | 'auto';
+                        await this.plugin.saveSettings();
+                        updateDayCellHeightDimmed();
+                        const view = this.plugin.getCalendarView();
+                        await view?.render();
+                    });
+            });
+
+        dayCellHeightSetting = addSliderWithReset(
             'Day cell height',
-            'Fixed height for month view day cells; events scroll inside.',
+            'Height for fixed month view day cells; events scroll inside.',
             [60, 400, 5],
             this.plugin.settings.dayCellHeight ?? legacyDayCellHeight ?? 160,
             DEFAULT_SETTINGS.dayCellHeight ?? 160,
@@ -2157,6 +2199,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 });
             }
         );
+        updateDayCellHeightDimmed();
 
         addSliderWithReset(
             'Day cell min width',
@@ -2320,11 +2363,11 @@ export default class DaybleSettingTab extends PluginSettingTab {
             }
         );
 
-        const showImageHeading = new Setting(containerEl).setName('Show an image').setHeading();
+        const showImageHeading = new Setting(containerEl).setName('Display images on past days').setHeading();
         showImageHeading.settingEl.addClass('dayble-subsection-heading');
 
         new Setting(containerEl)
-            .setName('Show an image')
+            .setName('Show image on past days')
             .setDesc('Show an image in past date cells.')
             .addToggle(t => {
                 t.setValue(this.plugin.settings.pastDateShowImage ?? false)
@@ -2412,7 +2455,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     });
             });
 
-        const resetViewOverrides = (scope: 'day' | 'week' | 'agenda' | 'list' | 'all') => {
+        const resetViewOverrides = (scope: 'day' | 'week' | 'agenda' | 'list' | 'timeline' | 'all') => {
             const s = this.plugin.settings;
             if (scope === 'day' || scope === 'all') {
                 s.dayIconPlacement = 'inherit';
@@ -2450,6 +2493,15 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 s.listBorderRadius = undefined;
                 s.listShape = undefined;
             }
+            if (scope === 'timeline' || scope === 'all') {
+                s.timelineIconPlacement = 'inherit';
+                s.timelineTitleAlign = 'inherit';
+                s.timelineDescAlign = 'inherit';
+                s.timelineIconGap = undefined;
+                s.timelineIconSize = undefined;
+                s.timelineBorderRadius = undefined;
+                s.timelineShape = undefined;
+            }
             void this.plugin.saveSettings().then(async () => {
                 const view = this.plugin.getCalendarView();
                 await view?.render();
@@ -2476,11 +2528,11 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         const createOverrideDetails = (
             parent: HTMLElement,
-            key: 'styling' | 'day' | 'week' | 'agenda' | 'list',
+            key: 'styling' | 'day' | 'week' | 'agenda' | 'list' | 'timeline',
             title: string,
             description: string,
             largeTitle: boolean,
-            resetScope: 'day' | 'week' | 'agenda' | 'list' | 'all'
+            resetScope: 'day' | 'week' | 'agenda' | 'list' | 'timeline' | 'all'
         ) => {
             const details = parent.createEl('details', {
                 cls: key === 'styling' ? 'dayble-styling-overrides' : 'dayble-override-section'
@@ -2528,23 +2580,29 @@ export default class DaybleSettingTab extends PluginSettingTab {
         );
         const stylingBody = stylingDetails.createDiv({ cls: 'dayble-override-body dayble-styling-overrides-body' });
 
-        const renderViewOverrides = (scope: 'day' | 'week' | 'agenda' | 'list') => {
+        const renderViewOverrides = (scope: 'day' | 'week' | 'agenda' | 'list' | 'timeline') => {
             const s = this.plugin.settings;
             const isDay = scope === 'day';
             const isWeek = scope === 'week';
+            const isAgenda = scope === 'agenda';
             const isList = scope === 'list';
-            const viewName = isDay ? 'Day and 3 Day' : isWeek ? 'Week' : isList ? 'List' : 'Agenda';
+            const isTimeline = scope === 'timeline';
+            const viewName = isTimeline ? 'Timeline' : isDay ? 'Day and 3 Day' : isWeek ? 'Week' : isAgenda ? 'Agenda' : 'List';
+            const sectionTitle = `${viewName} styling`;
+            const sectionDescription = isDay
+                ? 'Overrides for events in Day and 3 Day views.'
+                : isWeek
+                    ? 'Overrides for events in Week view.'
+                    : isAgenda
+                        ? 'Overrides for events in the Agenda view.'
+                        : isList
+                            ? 'Overrides for events in the List view.'
+                            : 'Overrides for events in the Timeline view.';
             const section = createOverrideDetails(
                 stylingBody,
                 scope,
-                isDay ? 'Day styling' : isWeek ? 'Week styling' : isList ? 'List styling' : 'Agenda styling',
-                isDay
-                    ? 'Overrides for events in Day and 3 Day views.'
-                    : isWeek
-                        ? 'Overrides for events in Week view.'
-                        : isList
-                            ? 'Overrides for events in the List view.'
-                            : 'Overrides for events in the Agenda view.',
+                sectionTitle,
+                sectionDescription,
                 false,
                 scope
             );
@@ -2561,12 +2619,13 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Icon placement',
                 `Event icon position for ${viewName} views.`,
                 ICON_PLACEMENT_OVERRIDE_OPTIONS,
-                (isDay ? s.dayIconPlacement : isWeek ? s.weekIconPlacement : isList ? s.listIconPlacement : s.agendaIconPlacement) ?? 'inherit',
+                (isDay ? s.dayIconPlacement : isWeek ? s.weekIconPlacement : isAgenda ? s.agendaIconPlacement : isList ? s.listIconPlacement : s.timelineIconPlacement) ?? 'inherit',
                 v => commit(() => {
                     if (isDay) s.dayIconPlacement = v as DaybleSettings['dayIconPlacement'];
                     else if (isWeek) s.weekIconPlacement = v as DaybleSettings['weekIconPlacement'];
+                    else if (isAgenda) s.agendaIconPlacement = v as DaybleSettings['agendaIconPlacement'];
                     else if (isList) s.listIconPlacement = v as DaybleSettings['listIconPlacement'];
-                    else s.agendaIconPlacement = v as DaybleSettings['agendaIconPlacement'];
+                    else s.timelineIconPlacement = v as DaybleSettings['timelineIconPlacement'];
                 })
             );
             addSliderWithInherit(
@@ -2574,13 +2633,14 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Icon gap',
                 'Icon-to-text spacing.',
                 [0, 24, 1],
-                isDay ? s.dayIconGap : isWeek ? s.weekIconGap : isList ? s.listIconGap : s.agendaIconGap,
+                isDay ? s.dayIconGap : isWeek ? s.weekIconGap : isAgenda ? s.agendaIconGap : isList ? s.listIconGap : s.timelineIconGap,
                 s.eventIconGap ?? DEFAULT_SETTINGS.eventIconGap,
                 v => commit(() => {
                     if (isDay) s.dayIconGap = v;
                     else if (isWeek) s.weekIconGap = v;
+                    else if (isAgenda) s.agendaIconGap = v;
                     else if (isList) s.listIconGap = v;
-                    else s.agendaIconGap = v;
+                    else s.timelineIconGap = v;
                 })
             );
             addSliderWithInherit(
@@ -2588,13 +2648,14 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Icon size',
                 `Icon size for ${viewName} views.`,
                 [8, 32, 1],
-                isDay ? s.dayIconSize : isWeek ? s.weekIconSize : isList ? s.listIconSize : s.agendaIconSize,
+                isDay ? s.dayIconSize : isWeek ? s.weekIconSize : isAgenda ? s.agendaIconSize : isList ? s.listIconSize : s.timelineIconSize,
                 s.eventIconSize ?? DEFAULT_SETTINGS.eventIconSize,
                 v => commit(() => {
                     if (isDay) s.dayIconSize = v;
                     else if (isWeek) s.weekIconSize = v;
+                    else if (isAgenda) s.agendaIconSize = v;
                     else if (isList) s.listIconSize = v;
-                    else s.agendaIconSize = v;
+                    else s.timelineIconSize = v;
                 })
             );
             addOverrideDropdown(
@@ -2602,12 +2663,13 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Title alignment',
                 'Title alignment.',
                 ALIGN_OVERRIDE_OPTIONS,
-                (isDay ? s.dayTitleAlign : isWeek ? s.weekTitleAlign : isList ? s.listTitleAlign : s.agendaTitleAlign) ?? 'inherit',
+                (isDay ? s.dayTitleAlign : isWeek ? s.weekTitleAlign : isAgenda ? s.agendaTitleAlign : isList ? s.listTitleAlign : s.timelineTitleAlign) ?? 'inherit',
                 v => commit(() => {
                     if (isDay) s.dayTitleAlign = v as DaybleSettings['dayTitleAlign'];
                     else if (isWeek) s.weekTitleAlign = v as DaybleSettings['weekTitleAlign'];
+                    else if (isAgenda) s.agendaTitleAlign = v as DaybleSettings['agendaTitleAlign'];
                     else if (isList) s.listTitleAlign = v as DaybleSettings['listTitleAlign'];
-                    else s.agendaTitleAlign = v as DaybleSettings['agendaTitleAlign'];
+                    else s.timelineTitleAlign = v as DaybleSettings['timelineTitleAlign'];
                 })
             );
             addOverrideDropdown(
@@ -2615,12 +2677,13 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Description alignment',
                 'Description alignment.',
                 ALIGN_OVERRIDE_OPTIONS,
-                (isDay ? s.dayDescAlign : isWeek ? s.weekDescAlign : isList ? s.listDescAlign : s.agendaDescAlign) ?? 'inherit',
+                (isDay ? s.dayDescAlign : isWeek ? s.weekDescAlign : isAgenda ? s.agendaDescAlign : isList ? s.listDescAlign : s.timelineDescAlign) ?? 'inherit',
                 v => commit(() => {
                     if (isDay) s.dayDescAlign = v as DaybleSettings['dayDescAlign'];
                     else if (isWeek) s.weekDescAlign = v as DaybleSettings['weekDescAlign'];
+                    else if (isAgenda) s.agendaDescAlign = v as DaybleSettings['agendaDescAlign'];
                     else if (isList) s.listDescAlign = v as DaybleSettings['listDescAlign'];
-                    else s.agendaDescAlign = v as DaybleSettings['agendaDescAlign'];
+                    else s.timelineDescAlign = v as DaybleSettings['timelineDescAlign'];
                 })
             );
             addSliderWithInherit(
@@ -2628,13 +2691,14 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Border radius',
                 `Event corner radius for ${viewName} views.`,
                 [0, 24, 1],
-                isDay ? s.dayBorderRadius : isWeek ? s.weekBorderRadius : isList ? s.listBorderRadius : s.agendaBorderRadius,
+                isDay ? s.dayBorderRadius : isWeek ? s.weekBorderRadius : isAgenda ? s.agendaBorderRadius : isList ? s.listBorderRadius : s.timelineBorderRadius,
                 s.eventBorderRadius ?? DEFAULT_SETTINGS.eventBorderRadius,
                 v => commit(() => {
                     if (isDay) s.dayBorderRadius = v;
                     else if (isWeek) s.weekBorderRadius = v;
+                    else if (isAgenda) s.agendaBorderRadius = v;
                     else if (isList) s.listBorderRadius = v;
-                    else s.agendaBorderRadius = v;
+                    else s.timelineBorderRadius = v;
                 })
             );
             addOverrideDropdown(
@@ -2642,13 +2706,14 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Shape',
                 `Event corner shape for ${viewName} views.`,
                 SHAPE_OVERRIDE_OPTIONS,
-                (isDay ? s.dayShape : isWeek ? s.weekShape : isList ? s.listShape : s.agendaShape) ?? 'inherit',
+                (isDay ? s.dayShape : isWeek ? s.weekShape : isAgenda ? s.agendaShape : isList ? s.listShape : s.timelineShape) ?? 'inherit',
                 v => commit(() => {
                     const shape = v === 'inherit' ? undefined : v as NonNullable<DaybleSettings['dayShape']>;
                     if (isDay) s.dayShape = shape;
                     else if (isWeek) s.weekShape = shape;
+                    else if (isAgenda) s.agendaShape = shape;
                     else if (isList) s.listShape = shape;
-                    else s.agendaShape = shape;
+                    else s.timelineShape = shape;
                 })
             );
         };
@@ -2657,6 +2722,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
         renderViewOverrides('week');
         renderViewOverrides('agenda');
         renderViewOverrides('list');
+        renderViewOverrides('timeline');
 
         // Make the remaining Appearance groups collapsible and folded by default.
         const wrapAppearanceSection = (headingName: string, key: string) => {

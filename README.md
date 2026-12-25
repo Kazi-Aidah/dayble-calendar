@@ -18,7 +18,7 @@ then assign that styling to events right from the same modal.
 
 ![](assets/modal-add-event.png)
 
-Hide a category's events from the calendar with the filter button just left of the Month/Week/… dropdown — uncheck any categories you don't want to see (all are shown by default), and use **All**/**None** to reset.
+Hide a category's events from the calendar with the **Filter categories** button in the header — uncheck any categories you don't want to see (all are shown by default), and use **All**/**None** to reset.
 
 
 ## Triggers
@@ -66,8 +66,13 @@ You can use Markdown, HTML, and image embeds inside an event to recognize it at 
 ![](assets/event-image.png)
 
 
+## Repeating Events
+Events can repeat daily, weekly, monthly, or yearly with an interval, an optional end date, and repeat times. Monthly repeats can use a day of the month (short months fall back to their last day) or selected weekdays; yearly repeats store their own month and day.
+
+Editing or deleting a repeating event asks whether to apply the change to **this occurrence only**, **this and future events**, or **all events**. A single edited occurrence becomes a standalone event, so later series edits don't overwrite it.
+
 ## Show Only Pinned Events
-In Month, Week, and Agenda views, you can choose to show only pinned events.  
+In Month, Week, Agenda, List, and Timeline views, you can choose to show only pinned events.  
 3 Day and Day views don’t include this option since they focus on specific time blocks.
 
 
@@ -97,8 +102,11 @@ Displays events in a list. If “Only show pinned events in Agenda view” is en
 ### List View
 Shows the current week on top with the current date selected. Below it is a numbered list of the selected day’s events. Click another day in the week strip to switch days. Drag an event’s handle (or focus the handle and use the arrow keys) to reorder the list; your manual order is saved per day and takes priority over sorting by time.
 
+### Timeline View
+A Gantt-style layout for the current month. Event titles sit in rows on the left while horizontal bars span the days each event covers, including multi-day events. Drag a bar left or right to move the event to other days, or drag the left or right edge of a bar (or use the arrow keys on a focused edge handle) to change its start or end date. Click a day number in the header to add an event on that day, or click an event or its bar to open it. Use the navigation arrows to move month by month. Pick any days of the week as weekends under Settings → General → Weekend days.
+
 ### Switching Between Views
-Scroll on the Month/Week/3Day/Day/Agenda/List dropdown to quickly cycle between views.
+Scroll on the Month/Week/3Day/Day/Agenda/List/Timeline dropdown to quickly cycle between views.
 
 ![](assets/view-cycle.gif)
 

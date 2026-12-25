@@ -3,11 +3,15 @@ export interface EventRecurrence {
     interval?: number;
     daysOfWeek?: number[];
     monthDate?: number;
+    /** Month (1-12) for yearly rules. Falls back to the anchor month for legacy events. */
+    month?: number;
     startDate?: string;
     endDate?: string;
     monthlyMode?: 'days' | 'date';
     exceptions?: string[]; // occurrence dates that were deleted individually (YYYY-MM-DD)
 }
+
+export type RecurrenceEditScope = 'occurrence' | 'future' | 'all';
 
 /**
  * Corner shapes shared by events and day cells (drives the CSS corner-shape property).
@@ -100,8 +104,15 @@ export interface DaybleSettings {
     listIconSize?: number; // px, undefined inherits eventIconSize
     listBorderRadius?: number; // px, undefined inherits eventBorderRadius
     listShape?: DaybleShape; // undefined inherits eventShape
+    timelineIconPlacement?: 'inherit' | 'left' | 'left-top' | 'left-bottom' | 'right' | 'right-top' | 'right-bottom' | 'none' | 'hidden' | 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
+    timelineTitleAlign?: 'inherit' | 'left' | 'center' | 'right' | 'center-left';
+    timelineDescAlign?: 'inherit' | 'left' | 'center' | 'right' | 'center-left';
+    timelineIconGap?: number; // px, undefined inherits eventIconGap
+    timelineIconSize?: number; // px, undefined inherits eventIconSize
+    timelineBorderRadius?: number; // px, undefined inherits eventBorderRadius
+    timelineShape?: DaybleShape; // undefined inherits eventShape
     agendaFilter?: 'all' | 'today' | 'upcoming';
-    hiddenViews?: Array<'Month' | 'Week' | '3day' | 'Day' | 'Agenda' | 'List'>;
+    hiddenViews?: Array<'Month' | 'Week' | '3day' | 'Day' | 'Agenda' | 'List' | 'Timeline'>;
     eventTitleFontSize?: number; // em, font size of event titles
     eventDescFontSize?: number; // em, font size of event descriptions
     eventDescOpacity?: number; // 0-1, opacity of event descriptions
@@ -138,13 +149,14 @@ export interface DaybleSettings {
     defaultColorsFolded?: boolean;
     customSwatchesFolded?: boolean;
     dayCellHeight?: number; // px, constant min/max height of day cells
+    dayCellHeightMode?: 'fixed' | 'auto'; // month day cells: fixed height with scroll, or grow with events
     dayCellMaxHeight?: number; // px, legacy fallback for dayCellHeight
     dayCellMinWidth?: number;
     dayNumberOpacity?: number; // 0-1, opacity applied to day numbers in the calendar
     dayNumberAlign?: 'left' | 'center' | 'right'; // alignment of day numbers inside day headers
     holderPlacement?: 'left' | 'right' | 'hidden';
     calendarWeekActive?: boolean;
-    calendarView?: 'Month' | 'Week' | '3day' | 'Day' | 'Agenda' | 'List';
+    calendarView?: 'Month' | 'Week' | '3day' | 'Day' | 'Agenda' | 'List' | 'Timeline';
     /** Per-date manual ordering for the List view (YYYY-MM-DD -> ordered base event ids). */
     listOrder?: Record<string, string[]>;
     triggers?: { id?: string, pattern: string, categoryId: string, color?: string, textColor?: string, colorName?: string, icon?: string }[];
@@ -156,12 +168,13 @@ export interface DaybleSettings {
     openDailyNoteOnDateClick?: boolean;
     tooltipEnabled?: boolean;
     showCopyTextOption?: boolean;
-    showCopyCalendarIcon?: boolean;
-    showSaveImageIcon?: boolean;
     saveImageFolder?: string;
     onlyShowPinnedEventsMonth?: boolean;
     onlyShowPinnedEventsWeek?: boolean;
     onlyShowPinnedEventsAgenda?: boolean;
+    onlyShowPinnedEventsList?: boolean;
+    onlyShowPinnedEventsTimeline?: boolean;
+    weekendDays?: number[]; // weekday indexes (0 = Sunday) shown as weekends
     defaultEventColorName?: string;
     eventStates?: EventState[];
     weekTitleFormat?: 'month_year' | 'week_number' | 'full_range' | 'short_range';
@@ -198,6 +211,7 @@ export interface DaybleSettings {
 
 export const DEFAULT_SETTINGS: DaybleSettings = {
     weekStartDay: 0,
+    weekendDays: [0, 6],
     entriesFolder: '',
     iconPlacement: 'left-top',
     eventTitleAlign: 'left',
@@ -216,6 +230,9 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     listIconPlacement: 'inherit',
     listTitleAlign: 'inherit',
     listDescAlign: 'inherit',
+    timelineIconPlacement: 'inherit',
+    timelineTitleAlign: 'inherit',
+    timelineDescAlign: 'inherit',
     eventTitleFontSize: 0.9,
     eventDescFontSize: 0.85,
     eventDescOpacity: 0.8,
@@ -247,6 +264,7 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     defaultColorsFolded: true,
     customSwatchesFolded: false,
     dayCellHeight: 160,
+    dayCellHeightMode: 'fixed',
     dayCellMaxHeight: 0,
     dayCellMinWidth: 0,
     dayNumberOpacity: 1,
@@ -263,12 +281,12 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     openDailyNoteOnDateClick: true,
     tooltipEnabled: true,
     showCopyTextOption: false,
-    showCopyCalendarIcon: false,
-    showSaveImageIcon: false,
     saveImageFolder: '',
     onlyShowPinnedEventsMonth: false,
     onlyShowPinnedEventsWeek: false,
     onlyShowPinnedEventsAgenda: false,
+    onlyShowPinnedEventsList: false,
+    onlyShowPinnedEventsTimeline: false,
     defaultEventColorName: '',
     eventStates: [],
     weekTitleFormat: 'month_year',

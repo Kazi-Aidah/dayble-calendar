@@ -32,7 +32,7 @@ export default class RepeatDeleteModal extends Modal {
         const desc = c.createDiv({ cls: 'dayble-confirm-description' });
         const parsed = moment(this.occDate);
         const pretty = parsed.isValid() ? parsed.format('MMMM D, YYYY') : this.occDate;
-        desc.textContent = `"${this.title || 'Untitled Event'}" repeats. Choose what to delete (selected occurrence: ${pretty}).`;
+        desc.textContent = `"${this.title || 'Untitled event'}" repeats. Choose what to delete (selected occurrence: ${pretty}).`;
         desc.setCssStyles({ marginBottom: '16px', opacity: '0.8', fontSize: '14px' });
 
         const row = c.createDiv('dayble-modal-row-end');

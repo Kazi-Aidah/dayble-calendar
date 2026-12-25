@@ -7,7 +7,8 @@ export const CALENDAR_VIEWS = [
     { value: '3day', label: '3 Day' },
     { value: 'Day', label: 'Day' },
     { value: 'Agenda', label: 'Agenda' },
-    { value: 'List', label: 'List' }
+    { value: 'List', label: 'List' },
+    { value: 'Timeline', label: 'Timeline' }
 ] as const;
 
 export const timeToMinutes = (s: string): number => {
