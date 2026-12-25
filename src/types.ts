@@ -93,8 +93,15 @@ export interface DaybleSettings {
     weekIconSize?: number; // px, undefined inherits eventIconSize
     weekBorderRadius?: number; // px, undefined inherits eventBorderRadius
     weekShape?: DaybleShape; // undefined inherits eventShape
+    listIconPlacement?: 'inherit' | 'left' | 'left-top' | 'left-bottom' | 'right' | 'right-top' | 'right-bottom' | 'none' | 'hidden' | 'top' | 'top-left' | 'top-right' | 'bottom' | 'bottom-left' | 'bottom-right';
+    listTitleAlign?: 'inherit' | 'left' | 'center' | 'right' | 'center-left';
+    listDescAlign?: 'inherit' | 'left' | 'center' | 'right' | 'center-left';
+    listIconGap?: number; // px, undefined inherits eventIconGap
+    listIconSize?: number; // px, undefined inherits eventIconSize
+    listBorderRadius?: number; // px, undefined inherits eventBorderRadius
+    listShape?: DaybleShape; // undefined inherits eventShape
     agendaFilter?: 'all' | 'today' | 'upcoming';
-    hiddenViews?: Array<'Month' | 'Week' | '3day' | 'Day' | 'Agenda'>;
+    hiddenViews?: Array<'Month' | 'Week' | '3day' | 'Day' | 'Agenda' | 'List'>;
     eventTitleFontSize?: number; // em, font size of event titles
     eventDescFontSize?: number; // em, font size of event descriptions
     eventDescOpacity?: number; // 0-1, opacity of event descriptions
@@ -137,7 +144,9 @@ export interface DaybleSettings {
     dayNumberAlign?: 'left' | 'center' | 'right'; // alignment of day numbers inside day headers
     holderPlacement?: 'left' | 'right' | 'hidden';
     calendarWeekActive?: boolean;
-    calendarView?: 'Month' | 'Week' | '3day' | 'Day' | 'Agenda';
+    calendarView?: 'Month' | 'Week' | '3day' | 'Day' | 'Agenda' | 'List';
+    /** Per-date manual ordering for the List view (YYYY-MM-DD -> ordered base event ids). */
+    listOrder?: Record<string, string[]>;
     triggers?: { id?: string, pattern: string, categoryId: string, color?: string, textColor?: string, colorName?: string, icon?: string }[];
     weeklyNotesEnabled?: boolean;
     scrollToCurrentTime?: boolean;
@@ -204,6 +213,9 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     weekIconPlacement: 'inherit',
     weekTitleAlign: 'inherit',
     weekDescAlign: 'inherit',
+    listIconPlacement: 'inherit',
+    listTitleAlign: 'inherit',
+    listDescAlign: 'inherit',
     eventTitleFontSize: 0.9,
     eventDescFontSize: 0.85,
     eventDescOpacity: 0.8,
@@ -242,6 +254,7 @@ export const DEFAULT_SETTINGS: DaybleSettings = {
     holderPlacement: 'left',
     calendarWeekActive: false,
     calendarView: 'Month',
+    listOrder: {},
     weeklyNotesEnabled: false,
     scrollToCurrentTime: true,
     showCurrentTimeLine: true,

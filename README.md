@@ -94,8 +94,11 @@ You can also select time period using the time column.
 ### Agenda View
 Displays events in a list. If “Only show pinned events in Agenda view” is enabled, you’ll see just the important stuff, no clutter.
 
+### List View
+Shows the current week on top with the current date selected. Below it is a numbered list of the selected day’s events. Click another day in the week strip to switch days. Drag an event’s handle (or focus the handle and use the arrow keys) to reorder the list; your manual order is saved per day and takes priority over sorting by time.
+
 ### Switching Between Views
-Scroll on the Month/Week/3Day/Day/Agenda dropdown to quickly cycle between views.
+Scroll on the Month/Week/3Day/Day/Agenda/List dropdown to quickly cycle between views.
 
 ![](assets/view-cycle.gif)
 
@@ -121,7 +124,7 @@ While building it, I realized that setup wasn’t all that useful. So I brought 
 Dayble Calendar stores its data as plain JSON files inside your vault:
 - Event data is split across monthly files (for example `2026January.json`) in your configured storage folder.
 - The holder list is stored in `holder.json` in the same folder.
-- Plugin settings are stored in Obsidian's plugin data file (`data.json`).
+- Plugin settings are stored in Obsidian's plugin data file (`data.json`), including the saved manual event order for the List view.
 
 Everything stays local in your vault. You can back up or version these files like any other note.
 

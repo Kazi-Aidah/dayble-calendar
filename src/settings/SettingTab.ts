@@ -107,7 +107,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
     EventStyleSettingsModal?: EventStyleSettingsModalCtor;
     _activeTab: SettingsTabId = 'general';
     _searchIndex?: SettingsSearchEntry[];
-    _stylingOverrideOpen = { styling: false, day: false, week: false, agenda: false };
+    _stylingOverrideOpen = { styling: false, day: false, week: false, agenda: false, list: false };
     _generalSectionOpen: Record<string, boolean> = {
         basics: true,
         views: false,
@@ -330,11 +330,12 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
     private openSectionsForSearchEntry(entry: SettingsSearchEntry): void {
         const section = entry.sectionTitle || entry.name;
-        if (section === 'Styling overrides' || section === 'Day styling' || section === 'Week styling' || section === 'Agenda styling') {
+        if (section === 'Styling overrides' || section === 'Day styling' || section === 'Week styling' || section === 'Agenda styling' || section === 'List styling') {
             this._stylingOverrideOpen.styling = true;
             if (section === 'Day styling') this._stylingOverrideOpen.day = true;
             if (section === 'Week styling') this._stylingOverrideOpen.week = true;
             if (section === 'Agenda styling') this._stylingOverrideOpen.agenda = true;
+            if (section === 'List styling') this._stylingOverrideOpen.list = true;
             return;
         }
         const generalKey = GENERAL_SECTION_TITLE_KEYS[section];
@@ -2411,7 +2412,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
                     });
             });
 
-        const resetViewOverrides = (scope: 'day' | 'week' | 'agenda' | 'all') => {
+        const resetViewOverrides = (scope: 'day' | 'week' | 'agenda' | 'list' | 'all') => {
             const s = this.plugin.settings;
             if (scope === 'day' || scope === 'all') {
                 s.dayIconPlacement = 'inherit';
@@ -2440,6 +2441,15 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 s.agendaBorderRadius = undefined;
                 s.agendaShape = undefined;
             }
+            if (scope === 'list' || scope === 'all') {
+                s.listIconPlacement = 'inherit';
+                s.listTitleAlign = 'inherit';
+                s.listDescAlign = 'inherit';
+                s.listIconGap = undefined;
+                s.listIconSize = undefined;
+                s.listBorderRadius = undefined;
+                s.listShape = undefined;
+            }
             void this.plugin.saveSettings().then(async () => {
                 const view = this.plugin.getCalendarView();
                 await view?.render();
@@ -2466,11 +2476,11 @@ export default class DaybleSettingTab extends PluginSettingTab {
 
         const createOverrideDetails = (
             parent: HTMLElement,
-            key: 'styling' | 'day' | 'week' | 'agenda',
+            key: 'styling' | 'day' | 'week' | 'agenda' | 'list',
             title: string,
             description: string,
             largeTitle: boolean,
-            resetScope: 'day' | 'week' | 'agenda' | 'all'
+            resetScope: 'day' | 'week' | 'agenda' | 'list' | 'all'
         ) => {
             const details = parent.createEl('details', {
                 cls: key === 'styling' ? 'dayble-styling-overrides' : 'dayble-override-section'
@@ -2518,20 +2528,23 @@ export default class DaybleSettingTab extends PluginSettingTab {
         );
         const stylingBody = stylingDetails.createDiv({ cls: 'dayble-override-body dayble-styling-overrides-body' });
 
-        const renderViewOverrides = (scope: 'day' | 'week' | 'agenda') => {
+        const renderViewOverrides = (scope: 'day' | 'week' | 'agenda' | 'list') => {
             const s = this.plugin.settings;
             const isDay = scope === 'day';
             const isWeek = scope === 'week';
-            const viewName = isDay ? 'Day and 3 Day' : isWeek ? 'Week' : 'Agenda';
+            const isList = scope === 'list';
+            const viewName = isDay ? 'Day and 3 Day' : isWeek ? 'Week' : isList ? 'List' : 'Agenda';
             const section = createOverrideDetails(
                 stylingBody,
                 scope,
-                isDay ? 'Day styling' : isWeek ? 'Week styling' : 'Agenda styling',
+                isDay ? 'Day styling' : isWeek ? 'Week styling' : isList ? 'List styling' : 'Agenda styling',
                 isDay
                     ? 'Overrides for events in Day and 3 Day views.'
                     : isWeek
                         ? 'Overrides for events in Week view.'
-                        : 'Overrides for events in the Agenda view.',
+                        : isList
+                            ? 'Overrides for events in the List view.'
+                            : 'Overrides for events in the Agenda view.',
                 false,
                 scope
             );
@@ -2548,10 +2561,11 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Icon placement',
                 `Event icon position for ${viewName} views.`,
                 ICON_PLACEMENT_OVERRIDE_OPTIONS,
-                (isDay ? s.dayIconPlacement : isWeek ? s.weekIconPlacement : s.agendaIconPlacement) ?? 'inherit',
+                (isDay ? s.dayIconPlacement : isWeek ? s.weekIconPlacement : isList ? s.listIconPlacement : s.agendaIconPlacement) ?? 'inherit',
                 v => commit(() => {
                     if (isDay) s.dayIconPlacement = v as DaybleSettings['dayIconPlacement'];
                     else if (isWeek) s.weekIconPlacement = v as DaybleSettings['weekIconPlacement'];
+                    else if (isList) s.listIconPlacement = v as DaybleSettings['listIconPlacement'];
                     else s.agendaIconPlacement = v as DaybleSettings['agendaIconPlacement'];
                 })
             );
@@ -2560,11 +2574,12 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Icon gap',
                 'Icon-to-text spacing.',
                 [0, 24, 1],
-                isDay ? s.dayIconGap : isWeek ? s.weekIconGap : s.agendaIconGap,
+                isDay ? s.dayIconGap : isWeek ? s.weekIconGap : isList ? s.listIconGap : s.agendaIconGap,
                 s.eventIconGap ?? DEFAULT_SETTINGS.eventIconGap,
                 v => commit(() => {
                     if (isDay) s.dayIconGap = v;
                     else if (isWeek) s.weekIconGap = v;
+                    else if (isList) s.listIconGap = v;
                     else s.agendaIconGap = v;
                 })
             );
@@ -2573,11 +2588,12 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Icon size',
                 `Icon size for ${viewName} views.`,
                 [8, 32, 1],
-                isDay ? s.dayIconSize : isWeek ? s.weekIconSize : s.agendaIconSize,
+                isDay ? s.dayIconSize : isWeek ? s.weekIconSize : isList ? s.listIconSize : s.agendaIconSize,
                 s.eventIconSize ?? DEFAULT_SETTINGS.eventIconSize,
                 v => commit(() => {
                     if (isDay) s.dayIconSize = v;
                     else if (isWeek) s.weekIconSize = v;
+                    else if (isList) s.listIconSize = v;
                     else s.agendaIconSize = v;
                 })
             );
@@ -2586,10 +2602,11 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Title alignment',
                 'Title alignment.',
                 ALIGN_OVERRIDE_OPTIONS,
-                (isDay ? s.dayTitleAlign : isWeek ? s.weekTitleAlign : s.agendaTitleAlign) ?? 'inherit',
+                (isDay ? s.dayTitleAlign : isWeek ? s.weekTitleAlign : isList ? s.listTitleAlign : s.agendaTitleAlign) ?? 'inherit',
                 v => commit(() => {
                     if (isDay) s.dayTitleAlign = v as DaybleSettings['dayTitleAlign'];
                     else if (isWeek) s.weekTitleAlign = v as DaybleSettings['weekTitleAlign'];
+                    else if (isList) s.listTitleAlign = v as DaybleSettings['listTitleAlign'];
                     else s.agendaTitleAlign = v as DaybleSettings['agendaTitleAlign'];
                 })
             );
@@ -2598,10 +2615,11 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Description alignment',
                 'Description alignment.',
                 ALIGN_OVERRIDE_OPTIONS,
-                (isDay ? s.dayDescAlign : isWeek ? s.weekDescAlign : s.agendaDescAlign) ?? 'inherit',
+                (isDay ? s.dayDescAlign : isWeek ? s.weekDescAlign : isList ? s.listDescAlign : s.agendaDescAlign) ?? 'inherit',
                 v => commit(() => {
                     if (isDay) s.dayDescAlign = v as DaybleSettings['dayDescAlign'];
                     else if (isWeek) s.weekDescAlign = v as DaybleSettings['weekDescAlign'];
+                    else if (isList) s.listDescAlign = v as DaybleSettings['listDescAlign'];
                     else s.agendaDescAlign = v as DaybleSettings['agendaDescAlign'];
                 })
             );
@@ -2610,11 +2628,12 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Border radius',
                 `Event corner radius for ${viewName} views.`,
                 [0, 24, 1],
-                isDay ? s.dayBorderRadius : isWeek ? s.weekBorderRadius : s.agendaBorderRadius,
+                isDay ? s.dayBorderRadius : isWeek ? s.weekBorderRadius : isList ? s.listBorderRadius : s.agendaBorderRadius,
                 s.eventBorderRadius ?? DEFAULT_SETTINGS.eventBorderRadius,
                 v => commit(() => {
                     if (isDay) s.dayBorderRadius = v;
                     else if (isWeek) s.weekBorderRadius = v;
+                    else if (isList) s.listBorderRadius = v;
                     else s.agendaBorderRadius = v;
                 })
             );
@@ -2623,11 +2642,12 @@ export default class DaybleSettingTab extends PluginSettingTab {
                 'Shape',
                 `Event corner shape for ${viewName} views.`,
                 SHAPE_OVERRIDE_OPTIONS,
-                (isDay ? s.dayShape : isWeek ? s.weekShape : s.agendaShape) ?? 'inherit',
+                (isDay ? s.dayShape : isWeek ? s.weekShape : isList ? s.listShape : s.agendaShape) ?? 'inherit',
                 v => commit(() => {
                     const shape = v === 'inherit' ? undefined : v as NonNullable<DaybleSettings['dayShape']>;
                     if (isDay) s.dayShape = shape;
                     else if (isWeek) s.weekShape = shape;
+                    else if (isList) s.listShape = shape;
                     else s.agendaShape = shape;
                 })
             );
@@ -2636,6 +2656,7 @@ export default class DaybleSettingTab extends PluginSettingTab {
         renderViewOverrides('day');
         renderViewOverrides('week');
         renderViewOverrides('agenda');
+        renderViewOverrides('list');
 
         // Make the remaining Appearance groups collapsible and folded by default.
         const wrapAppearanceSection = (headingName: string, key: string) => {

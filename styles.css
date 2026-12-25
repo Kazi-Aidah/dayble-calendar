@@ -4910,3 +4910,211 @@ body .act-tabs-container button.act-tab-button:focus-visible {
     padding-top: 12px;
     border-top: 1px solid var(--background-modifier-border);
 }
+
+/* ===== LIST VIEW ===== */
+.dayble-grid.dayble-list-mode {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    margin-top: 0;
+    gap: 0;
+}
+
+.dayble-list-container {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4-4);
+    padding: var(--size-4-3);
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.dayble-list-week {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: var(--size-4-2);
+    padding: var(--size-4-2);
+    background: var(--background-secondary);
+    border: var(--border-width) solid var(--background-modifier-border);
+    border-radius: var(--radius-l);
+}
+
+.dayble-list-day {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--size-2-1);
+    padding: var(--size-4-2) var(--size-4-1);
+    border: 2px solid transparent;
+    border-radius: var(--radius-m);
+    background: transparent;
+    color: var(--text-normal);
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.dayble-list-day:not(:has(.dayble-list-day-count)) {
+    justify-content: center;
+}
+
+.dayble-list-day:hover {
+    background: var(--background-modifier-hover);
+}
+
+.dayble-list-day:focus-visible {
+    outline: var(--border-width) solid var(--interactive-accent);
+    outline-offset: var(--size-2-1);
+}
+
+.dayble-list-day.is-today:not(.is-selected) {
+    border-color: var(--interactive-accent);
+}
+
+.dayble-list-day.is-selected {
+    background: var(--interactive-accent);
+    border-color: var(--interactive-accent);
+    color: var(--text-on-accent);
+}
+
+.dayble-list-day-weekday {
+    font-size: 0.75em;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+}
+
+.dayble-list-day.is-selected .dayble-list-day-weekday,
+.dayble-list-day.is-selected .dayble-list-day-number,
+.dayble-list-day.is-selected .dayble-list-day-count {
+    color: var(--text-on-accent);
+}
+
+.dayble-list-day-number {
+    font-size: 1.1em;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.dayble-list-day-count {
+    min-height: 1em;
+    font-size: 0.7em;
+    color: var(--text-muted);
+}
+
+.dayble-list-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4-3);
+    min-width: 0;
+}
+
+.dayble-list-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--size-4-2);
+    padding: 0 var(--size-4-2);
+}
+
+.dayble-list-panel-title {
+    font-weight: 600;
+    color: var(--text-normal);
+}
+
+.dayble-list-events {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--size-4-2);
+    margin: 0;
+    padding: 0;
+}
+
+.dayble-list-item {
+    display: flex;
+    align-items: stretch;
+    gap: var(--size-4-2);
+    min-width: 0;
+    border-radius: var(--radius-m);
+    transition: opacity 0.15s ease;
+}
+
+.dayble-list-item-dragging {
+    opacity: 0.65;
+}
+
+.dayble-list-drag-handle {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--size-4-1);
+    border-radius: var(--radius-s);
+    color: var(--text-muted);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.dayble-list-drag-handle:hover {
+    color: var(--text-normal);
+    background: var(--background-modifier-hover);
+}
+
+.dayble-list-drag-handle:focus-visible {
+    outline: var(--border-width) solid var(--interactive-accent);
+    outline-offset: var(--size-2-1);
+}
+
+.dayble-list-item-dragging .dayble-list-drag-handle {
+    cursor: grabbing;
+    color: var(--text-normal);
+}
+
+.dayble-list-number {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--size-4-5);
+    color: var(--text-muted);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.dayble-list-item .dayble-list-event {
+    flex: 1 1 0%;
+    width: auto;
+    min-width: 0;
+    margin-bottom: 0;
+    cursor: pointer;
+}
+
+.dayble-list-item .dayble-list-event .dayble-event-title {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    max-height: none;
+}
+
+.dayble-list-item .dayble-list-event .dayble-event-desc {
+    white-space: normal;
+    overflow: visible;
+}
+
+.dayble-list-empty {
+    padding: var(--size-4-4) var(--size-4-2);
+    text-align: center;
+    color: var(--text-muted);
+}
+
+.dayble-capturing .dayble-list-container {
+    overflow: visible;
+    height: auto;
+    max-height: none;
+}

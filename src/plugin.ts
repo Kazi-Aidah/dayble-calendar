@@ -237,7 +237,7 @@ export default class DaybleCalendarPlugin extends Plugin {
 
         registerCmd({ id: 'open-calendar', name: 'Open calendar', callback: () => void this.openDayble() });
         registerCmd({ id: 'open-settings-tab', name: 'Open plugin settings as tab', callback: () => void this.openSettingsTab() });
-        const registerViewCommand = (viewType: 'Month' | 'Week' | '3day' | 'Day' | 'Agenda', id: string, name: string) => {
+        const registerViewCommand = (viewType: 'Month' | 'Week' | '3day' | 'Day' | 'Agenda' | 'List', id: string, name: string) => {
             registerCmd({
                 id,
                 name,
@@ -253,6 +253,7 @@ export default class DaybleCalendarPlugin extends Plugin {
         registerViewCommand('3day', 'open-3day-view', 'Open 3-day view');
         registerViewCommand('Day', 'open-daily-view', 'Open day view');
         registerViewCommand('Agenda', 'open-agenda-view', 'Open agenda');
+        registerViewCommand('List', 'open-list-view', 'Open list view');
         registerCmd({
             id: 'toggle-pinned-month',
             name: 'Show only pinned events in month view',
@@ -451,6 +452,7 @@ export default class DaybleCalendarPlugin extends Plugin {
         if (this.settings.agendaIconPlacement === 'none') this.settings.agendaIconPlacement = 'hidden';
         if (this.settings.dayIconPlacement === 'none') this.settings.dayIconPlacement = 'hidden';
         if (this.settings.weekIconPlacement === 'none') this.settings.weekIconPlacement = 'hidden';
+        if (this.settings.listIconPlacement === 'none') this.settings.listIconPlacement = 'hidden';
 
         // Migration: split onlyShowPinnedEvents into Month and Week settings
         if (data && data.onlyShowPinnedEvents !== undefined) {
@@ -606,7 +608,7 @@ export default class DaybleCalendarPlugin extends Plugin {
         void this.app.workspace.revealLeaf(leaf);
     }
 
-    async openViewPreset(viewType: 'Month' | 'Week' | '3day' | 'Day' | 'Agenda') {
+    async openViewPreset(viewType: 'Month' | 'Week' | '3day' | 'Day' | 'Agenda' | 'List') {
         await this.openDayble();
         const view = this.getCalendarView();
         if (!view) return;

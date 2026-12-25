@@ -10,6 +10,8 @@ export function sanitizeHTMLToDom(_html: string): DocumentFragment {
     throw new Error('sanitizeHTMLToDom is not available in the Node test environment');
 }
 
+export { default as moment } from 'moment';
+
 export function getIconIds(): string[] {
     return [];
 }

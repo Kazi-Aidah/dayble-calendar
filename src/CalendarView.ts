@@ -28,6 +28,9 @@ export default class DaybleCalendarView extends ItemView {
     _longOverlayEl?: HTMLElement;
     _longEls: Map<string, HTMLElement> = new Map();
     currentDate: Date;
+    /** Selected day in the List view (YYYY-MM-DD). Defaults to today. */
+    listSelectedDate: string;
+    private lastRenderedView?: string;
     events: DaybleEvent[] = [];
     holderEvents: DaybleEvent[] = [];
     weeklyNotes: Record<string, string> = {};
@@ -76,6 +79,7 @@ export default class DaybleCalendarView extends ItemView {
         super(leaf);
         this.plugin = plugin;
         this.currentDate = new Date();
+        this.listSelectedDate = formatDateString(this.currentDate);
     }
 
     debouncedSave() {
@@ -690,7 +694,7 @@ export default class DaybleCalendarView extends ItemView {
             gridEnd.setDate(gridStart.getDate() + 41);
             addDate(gridStart);
             addDate(gridEnd);
-        } else if (view === 'Week' || this.plugin.settings.calendarWeekActive) {
+        } else if (view === 'Week' || view === 'List' || this.plugin.settings.calendarWeekActive) {
             const weekStart = this.plugin.settings.weekStartDay;
             const base = new Date(this.currentDate);
             const tDow = base.getDay();
@@ -983,6 +987,7 @@ export default class DaybleCalendarView extends ItemView {
 
     focusToday() {
         this.currentDate = new Date();
+        this.listSelectedDate = formatDateString(this.currentDate);
         void this.loadAllEntries().then(() => { void this.render(); });
     }
 
@@ -990,6 +995,10 @@ export default class DaybleCalendarView extends ItemView {
         const view = this.getEffectiveCalendarView();
         if (view === 'Week') {
             this.currentDate.setDate(this.currentDate.getDate() + (delta * 7));
+        } else if (view === 'List') {
+            const shifted = addDaysToDateString(this.listSelectedDate, delta * 7) ?? formatDateString(this.currentDate);
+            this.listSelectedDate = shifted;
+            this.currentDate = parseDateString(shifted) ?? new Date();
         } else if (view === '3day') {
             this.currentDate.setDate(this.currentDate.getDate() + delta);
         } else if (view === 'Day') {
@@ -1116,6 +1125,10 @@ export default class DaybleCalendarView extends ItemView {
         // Reset grid style is handled by CSS classes and inline elements
 
         const view = this.getEffectiveCalendarView();
+        if (view === 'List' && this.lastRenderedView !== 'List') {
+            this.listSelectedDate = formatDateString(new Date());
+        }
+        this.lastRenderedView = view;
         if (this.viewSelectEl) {
             const available = this.getAvailableCalendarViews();
             const currentOptions = Array.from(this.viewSelectEl.options).map(opt => opt.value);
@@ -1128,7 +1141,7 @@ export default class DaybleCalendarView extends ItemView {
             this.viewSelectEl.value = view;
         }
 
-        const viewClasses = ['dayble-week-mode', 'dayble-3day-mode', 'dayble-day-mode', 'dayble-agenda-mode', 'dayble-month-mode'];
+        const viewClasses = ['dayble-week-mode', 'dayble-3day-mode', 'dayble-day-mode', 'dayble-agenda-mode', 'dayble-list-mode', 'dayble-month-mode'];
         this.gridEl.removeClass(...viewClasses);
         this.calendarEl.removeClass(...viewClasses);
 
@@ -1156,6 +1169,10 @@ export default class DaybleCalendarView extends ItemView {
             this.gridEl.addClass('dayble-agenda-mode');
             this.calendarEl.addClass('dayble-agenda-mode');
             this.renderAgendaView(titleEl);
+        } else if (view === 'List') {
+            this.gridEl.addClass('dayble-list-mode');
+            this.calendarEl.addClass('dayble-list-mode');
+            this.renderListView(titleEl);
         } else {
             this.gridEl.addClass('dayble-month-mode');
             this.calendarEl.addClass('dayble-month-mode');
@@ -2416,6 +2433,265 @@ export default class DaybleCalendarView extends ItemView {
         this.renderHolder();
     }
 
+    renderListView(titleEl?: HTMLElement): void {
+        const selectedDate = parseDateString(this.listSelectedDate) ? this.listSelectedDate : formatDateString(new Date());
+        this.listSelectedDate = selectedDate;
+        const selectedDateObj = parseDateString(selectedDate) ?? new Date();
+        this.currentDate = new Date(selectedDateObj.getTime());
+        const dateFormat = this.plugin.settings.dayTitleFormat || 'dddd, D MMMM';
+        if (this.monthTitleEl) this.monthTitleEl.setText(moment(selectedDateObj).format(dateFormat));
+
+        this.gridEl.empty();
+        this.weekHeaderEl.empty();
+
+        const weekStartDay = this.plugin.settings.weekStartDay;
+        const selectedDow = selectedDateObj.getDay();
+        const diff = ((selectedDow - weekStartDay) + 7) % 7;
+        const weekStart = new Date(selectedDateObj);
+        weekStart.setDate(selectedDateObj.getDate() - diff);
+        const weekDates: string[] = [];
+        for (let i = 0; i < 7; i++) {
+            const d = new Date(weekStart);
+            d.setDate(weekStart.getDate() + i);
+            weekDates.push(formatDateString(d));
+        }
+        const weekEnd = parseDateString(weekDates[6]) ?? weekStart;
+        const expandedEvents = this.getExpandedEvents(moment(weekStart), moment(weekEnd));
+        const eventsByDate = new Map<string, DaybleEvent[]>();
+        weekDates.forEach(dateStr => {
+            eventsByDate.set(dateStr, expandedEvents.filter(ev => this.eventOccursOnListDate(ev, dateStr)));
+        });
+
+        const container = this.gridEl.createDiv({ cls: 'dayble-list-container' });
+        const weekStrip = container.createDiv({
+            cls: 'dayble-list-week',
+            attr: { role: 'group', 'aria-label': 'Days of the week' }
+        });
+        const todayStr = formatDateString(new Date());
+        weekDates.forEach(dateStr => {
+            const dateObj = parseDateString(dateStr);
+            if (!dateObj) return;
+            const isSelected = dateStr === this.listSelectedDate;
+            const isToday = dateStr === todayStr;
+            const dayEvents = eventsByDate.get(dateStr) || [];
+            const dayEl = weekStrip.createDiv({
+                cls: 'dayble-list-day',
+                attr: {
+                    role: 'button',
+                    tabindex: '0',
+                    'aria-pressed': String(isSelected),
+                    'aria-label': `${moment(dateObj).format('dddd, D MMMM')}: ${dayEvents.length} event${dayEvents.length === 1 ? '' : 's'}`
+                }
+            });
+            if (isSelected) dayEl.addClass('is-selected');
+            if (isToday) dayEl.addClass('is-today');
+            if (dayEvents.length > 0) dayEl.addClass('has-events');
+            dayEl.createDiv({ cls: 'dayble-list-day-weekday', text: moment(dateObj).format('ddd') });
+            dayEl.createDiv({ cls: 'dayble-list-day-number', text: String(dateObj.getDate()) });
+            if (dayEvents.length > 0) {
+                dayEl.createDiv({ cls: 'dayble-list-day-count', text: String(dayEvents.length) });
+            }
+            dayEl.onclick = () => { this.selectListDate(dateStr); };
+            dayEl.onkeydown = (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    this.selectListDate(dateStr);
+                }
+            };
+        });
+
+        const panel = container.createDiv({ cls: 'dayble-list-panel' });
+        const panelHeader = panel.createDiv({ cls: 'dayble-list-panel-header' });
+        panelHeader.createDiv({ cls: 'dayble-list-panel-title', text: moment(selectedDateObj).format(dateFormat) });
+        const addBtn = panelHeader.createEl('button', {
+            cls: 'clickable-icon dayble-list-add-btn',
+            attr: { type: 'button', 'aria-label': 'Add event' }
+        });
+        setIcon(addBtn, 'plus');
+        setTooltip(addBtn, 'Add event');
+        addBtn.onclick = () => {
+            void this.openEventModal(undefined, this.listSelectedDate, undefined, this.prefillStartTimeFor(this.listSelectedDate), undefined, false, false);
+        };
+
+        const dayEvents = this.sortListDayEvents(eventsByDate.get(this.listSelectedDate) || [], this.listSelectedDate);
+        if (dayEvents.length === 0) {
+            panel.createDiv({ cls: 'dayble-list-empty', text: 'No events for this day.' });
+        } else {
+            const list = panel.createEl('ol', { cls: 'dayble-list-events' });
+            dayEvents.forEach((ev, index) => {
+                const base = this.baseEventOf(ev);
+                const item = list.createEl('li', {
+                    cls: 'dayble-list-item',
+                    attr: { 'data-event-id': ev.id, 'data-order-key': base.id }
+                });
+                const handle = item.createDiv({
+                    cls: 'dayble-list-drag-handle',
+                    attr: {
+                        role: 'button',
+                        tabindex: '0',
+                        'aria-label': `Reorder ${ev.title || 'event'}`,
+                        'aria-roledescription': 'sortable item handle'
+                    }
+                });
+                setIcon(handle, 'grip-vertical');
+                item.createSpan({ cls: 'dayble-list-number', text: String(index + 1) });
+                item.appendChild(this.createEventItem(ev, false, false, false, false, false, false, true));
+                this.attachListReorder(item, handle, list, this.listSelectedDate);
+            });
+        }
+
+        this.renderHolder();
+    }
+
+    private selectListDate(dateStr: string): void {
+        if (this.listSelectedDate === dateStr) return;
+        this.listSelectedDate = dateStr;
+        this.currentDate = parseDateString(dateStr) ?? new Date();
+        void this.render();
+    }
+
+    /** True when the event is displayed on the given day of the List view. */
+    private eventOccursOnListDate(ev: DaybleEvent, dateStr: string): boolean {
+        if (ev.date === dateStr) return true;
+        if (ev.date && !ev.startDate && !ev.endDate) return false;
+        const start = ev.startDate || ev.date || '';
+        const end = ev.endDate || ev.startDate || ev.date || '';
+        if (!start || !end) return false;
+        if (dateStr < start || dateStr > end) return false;
+        if (start !== end && ev.time) {
+            const parts = String(ev.time).split('-');
+            const endStr = parts[1] || '';
+            if (endStr === '00:00' && dateStr === end) return false;
+        }
+        return true;
+    }
+
+    private listEventOrderKey(ev: DaybleEvent): string {
+        return this.baseEventOf(ev).id;
+    }
+
+    /**
+     * Manual order from listOrder wins; events without a saved position fall back
+     * to time then title order and are appended after the manually ordered ones.
+     */
+    private sortListDayEvents(events: DaybleEvent[], dateStr: string): DaybleEvent[] {
+        const order = this.plugin.settings.listOrder?.[dateStr] || [];
+        const orderIndex = new Map<string, number>();
+        order.forEach((id, idx) => {
+            if (!orderIndex.has(id)) orderIndex.set(id, idx);
+        });
+        return [...events].sort((a, b) => {
+            const keyA = this.listEventOrderKey(a);
+            const keyB = this.listEventOrderKey(b);
+            const idxA = orderIndex.get(keyA);
+            const idxB = orderIndex.get(keyB);
+            if (idxA !== undefined || idxB !== undefined) {
+                if (idxA === undefined) return 1;
+                if (idxB === undefined) return -1;
+                if (idxA !== idxB) return idxA - idxB;
+            }
+            const timeDiff = this.compareEventsByTime(a, b);
+            if (timeDiff !== 0) return timeDiff;
+            const titleDiff = (a.title || '').localeCompare(b.title || '');
+            if (titleDiff !== 0) return titleDiff;
+            return keyA.localeCompare(keyB);
+        });
+    }
+
+    private updateListNumbers(listEl: HTMLElement): void {
+        const items = Array.from(listEl.children).filter(child => child.classList.contains('dayble-list-item'));
+        items.forEach((item, index) => {
+            const numberEl = item.querySelector<HTMLElement>('.dayble-list-number');
+            if (numberEl) numberEl.setText(String(index + 1));
+        });
+    }
+
+    private async persistListOrder(listEl: HTMLElement, dateStr: string): Promise<void> {
+        const ids = Array.from(listEl.children)
+            .filter(child => child.classList.contains('dayble-list-item'))
+            .map(child => (child as HTMLElement).dataset.orderKey || '')
+            .filter((id, index, all) => !!id && all.indexOf(id) === index);
+        this.plugin.settings.listOrder = {
+            ...(this.plugin.settings.listOrder || {}),
+            [dateStr]: ids
+        };
+        this.updateListNumbers(listEl);
+        await this.plugin.saveSettings();
+    }
+
+    private attachListReorder(item: HTMLElement, handle: HTMLElement, listEl: HTMLElement, dateStr: string): void {
+        const saveOrder = () => {
+            void this.persistListOrder(listEl, dateStr).catch(() => {
+                new Notice('Failed to save event order');
+            });
+        };
+
+        handle.onpointerdown = (e: PointerEvent) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            handle.focus();
+            const pointerId = e.pointerId;
+            const doc = handle.ownerDocument;
+            let changed = false;
+            item.addClass('dayble-list-item-dragging');
+            try { handle.setPointerCapture(pointerId); } catch { /* intentional */ }
+
+            const onMove = (moveEvent: PointerEvent) => {
+                if (moveEvent.pointerId !== pointerId) return;
+                moveEvent.preventDefault();
+                const y = moveEvent.clientY;
+                const siblings = Array.from(listEl.children).filter(
+                    (child): child is HTMLElement => child !== item && child.classList.contains('dayble-list-item')
+                );
+                let inserted = false;
+                for (const sibling of siblings) {
+                    const rect = sibling.getBoundingClientRect();
+                    if (y < rect.top + rect.height / 2) {
+                        if (item.nextElementSibling !== sibling) {
+                            listEl.insertBefore(item, sibling);
+                            changed = true;
+                        }
+                        inserted = true;
+                        break;
+                    }
+                }
+                if (!inserted && listEl.lastElementChild !== item) {
+                    listEl.appendChild(item);
+                    changed = true;
+                }
+            };
+
+            const finish = (endEvent: PointerEvent) => {
+                if (endEvent.pointerId !== pointerId) return;
+                doc.removeEventListener('pointermove', onMove);
+                doc.removeEventListener('pointerup', finish);
+                doc.removeEventListener('pointercancel', finish);
+                try { handle.releasePointerCapture(pointerId); } catch { /* intentional */ }
+                item.removeClass('dayble-list-item-dragging');
+                if (changed) saveOrder();
+            };
+
+            // Listen on the document so touch/pen drags keep working even if pointer capture fails.
+            doc.addEventListener('pointermove', onMove, { passive: false });
+            doc.addEventListener('pointerup', finish);
+            doc.addEventListener('pointercancel', finish);
+        };
+
+        handle.onkeydown = (e: KeyboardEvent) => {
+            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+            e.preventDefault();
+            e.stopPropagation();
+            const sibling = e.key === 'ArrowUp' ? item.previousElementSibling : item.nextElementSibling;
+            if (!sibling || !sibling.classList.contains('dayble-list-item')) return;
+            if (e.key === 'ArrowUp') listEl.insertBefore(item, sibling);
+            else listEl.insertBefore(sibling, item);
+            this.updateListNumbers(listEl);
+            saveOrder();
+            handle.focus();
+        };
+    }
+
     updateCopyCalendarButtonVisibility() {
         if (!this.navRightEl || !this.copyBtn || !this.saveImageBtn) return;
 
@@ -2663,6 +2939,8 @@ export default class DaybleCalendarView extends ItemView {
             text = this.buildSingleDayMarkdown();
         } else if (view === 'Agenda') {
             text = this.buildAgendaMarkdownTable();
+        } else if (view === 'List') {
+            text = this.buildListMarkdown();
         } else {
             text = this.buildMonthMarkdown();
         }
@@ -2940,6 +3218,29 @@ export default class DaybleCalendarView extends ItemView {
         return rows.join('\n');
     }
 
+    buildListMarkdown(): string {
+        const dateStr = this.listSelectedDate;
+        const dateObj = parseDateString(dateStr) ?? new Date();
+        const heading = moment(dateObj).format(this.plugin.settings.dayTitleFormat || 'dddd, D MMMM');
+        const expanded = this.getExpandedEvents(moment(dateObj), moment(dateObj));
+        const events = this.sortListDayEvents(expanded.filter(ev => this.eventOccursOnListDate(ev, dateStr)), dateStr);
+        const lines: string[] = [`## ${heading}`];
+        if (!events.length) {
+            lines.push('No events.');
+            return lines.join('\n');
+        }
+        events.forEach((ev, index) => {
+            const title = (ev.title || 'Untitled').replace(/\n/g, ' ').trim();
+            const time = this.getEventTimeRange(ev);
+            const description = (ev.description || '').replace(/\n/g, ' ').trim();
+            let line = `${index + 1}. ${title}`;
+            if (time) line += ` (${time})`;
+            if (description) line += ` - ${description}`;
+            lines.push(line);
+        });
+        return lines.join('\n');
+    }
+
     groupEventsByDate(): Record<string, DaybleEvent[]> {
         const map: Record<string, DaybleEvent[]> = {};
         this.events.forEach(ev => {
@@ -3203,6 +3504,8 @@ export default class DaybleCalendarView extends ItemView {
             scrollEl = this.dayModeTodayModal?.scroller || null;
         } else if (view === 'Agenda') {
             scrollEl = this.gridEl.querySelector<HTMLElement>('.dayble-agenda-container');
+        } else if (view === 'List') {
+            scrollEl = this.gridEl.querySelector<HTMLElement>('.dayble-list-container');
         } else {
             const cont = el.closest<HTMLElement>('.dayble-event-container');
             if (cont && cont.scrollHeight > cont.clientHeight) scrollEl = cont;
@@ -3714,14 +4017,15 @@ export default class DaybleCalendarView extends ItemView {
         }
     }
 
-    createEventItem(ev: DaybleEvent, isLong = false, isDayMode = false, isAllDay = false, isAgenda = false, isDayView = false, isWeekView = false): HTMLElement {
+    createEventItem(ev: DaybleEvent, isLong = false, isDayMode = false, isAllDay = false, isAgenda = false, isDayView = false, isWeekView = false, isList = false): HTMLElement {
         const item = document.createElement('div');
         item.className = 'dayble-event';
         if (isLong) item.addClass('dayble-long-event');
         if (isDayMode) item.addClass('dayble-focus-event-abs');
         if (isDayView) item.addClass('dayble-day-styling');
         if (isWeekView) item.addClass('dayble-week-styling');
-        item.setAttribute('draggable', 'true');
+        if (isList) item.addClass('dayble-list-event');
+        item.setAttribute('draggable', isList ? 'false' : 'true');
         item.dataset.id = ev.id;
         item.dataset.categoryId = ev.categoryId || '';
         
@@ -3736,13 +4040,13 @@ export default class DaybleCalendarView extends ItemView {
         
         const isAllDaySection = isAllDay;
 
-        const scopedIconPlacement = isAgenda ? globalSettings.agendaIconPlacement : isDayView ? globalSettings.dayIconPlacement : isWeekView ? globalSettings.weekIconPlacement : undefined;
-        const scopedTitleAlign = isAgenda ? globalSettings.agendaTitleAlign : isDayView ? globalSettings.dayTitleAlign : isWeekView ? globalSettings.weekTitleAlign : undefined;
-        const scopedDescAlign = isAgenda ? globalSettings.agendaDescAlign : isDayView ? globalSettings.dayDescAlign : isWeekView ? globalSettings.weekDescAlign : undefined;
-        const scopedIconGap = isAgenda ? globalSettings.agendaIconGap : isDayView ? globalSettings.dayIconGap : isWeekView ? globalSettings.weekIconGap : undefined;
-        const scopedIconSize = isAgenda ? globalSettings.agendaIconSize : isDayView ? globalSettings.dayIconSize : isWeekView ? globalSettings.weekIconSize : undefined;
-        const scopedBorderRadius = isAgenda ? globalSettings.agendaBorderRadius : isDayView ? globalSettings.dayBorderRadius : isWeekView ? globalSettings.weekBorderRadius : undefined;
-        const scopedShape = isAgenda ? globalSettings.agendaShape : isDayView ? globalSettings.dayShape : isWeekView ? globalSettings.weekShape : undefined;
+        const scopedIconPlacement = isAgenda ? globalSettings.agendaIconPlacement : isList ? globalSettings.listIconPlacement : isDayView ? globalSettings.dayIconPlacement : isWeekView ? globalSettings.weekIconPlacement : undefined;
+        const scopedTitleAlign = isAgenda ? globalSettings.agendaTitleAlign : isList ? globalSettings.listTitleAlign : isDayView ? globalSettings.dayTitleAlign : isWeekView ? globalSettings.weekTitleAlign : undefined;
+        const scopedDescAlign = isAgenda ? globalSettings.agendaDescAlign : isList ? globalSettings.listDescAlign : isDayView ? globalSettings.dayDescAlign : isWeekView ? globalSettings.weekDescAlign : undefined;
+        const scopedIconGap = isAgenda ? globalSettings.agendaIconGap : isList ? globalSettings.listIconGap : isDayView ? globalSettings.dayIconGap : isWeekView ? globalSettings.weekIconGap : undefined;
+        const scopedIconSize = isAgenda ? globalSettings.agendaIconSize : isList ? globalSettings.listIconSize : isDayView ? globalSettings.dayIconSize : isWeekView ? globalSettings.weekIconSize : undefined;
+        const scopedBorderRadius = isAgenda ? globalSettings.agendaBorderRadius : isList ? globalSettings.listBorderRadius : isDayView ? globalSettings.dayBorderRadius : isWeekView ? globalSettings.weekBorderRadius : undefined;
+        const scopedShape = isAgenda ? globalSettings.agendaShape : isList ? globalSettings.listShape : isDayView ? globalSettings.dayShape : isWeekView ? globalSettings.weekShape : undefined;
 
         const resolvedIconPlacement = scopedIconPlacement && scopedIconPlacement !== 'inherit'
             ? scopedIconPlacement
@@ -3765,8 +4069,8 @@ export default class DaybleCalendarView extends ItemView {
         if (scopedTitleAlign && scopedTitleAlign !== 'inherit') titleAlign = scopedTitleAlign;
         if (scopedDescAlign && scopedDescAlign !== 'inherit') descAlign = scopedDescAlign;
 
-        // FORCE LEFT for all-day sections (except in agenda, day, and week views)
-        if (isAllDaySection && !isAgenda && !isDayView && !isWeekView) {
+        // FORCE LEFT for all-day sections (except in agenda, day, week and list views)
+        if (isAllDaySection && !isAgenda && !isDayView && !isWeekView && !isList) {
             titleAlign = 'left';
             descAlign = 'left';
         }
@@ -3881,7 +4185,7 @@ export default class DaybleCalendarView extends ItemView {
             '--event-vertical-padding': `${this.plugin.settings.eventVerticalPadding ?? 8}px`,
             '--event-horizontal-padding': `${this.plugin.settings.eventHorizontalPadding ?? 12}px`
         });
-        if (isAgenda || isDayView || isWeekView) {
+        if (isAgenda || isDayView || isWeekView || isList) {
             item.setCssProps({
                 '--dayble-event-corner-shape': resolvedShape,
                 '--dayble-event-icon-gap': `${resolvedIconGap}px`,
@@ -3905,7 +4209,7 @@ export default class DaybleCalendarView extends ItemView {
             item.addClass(`dayble-anim-${anim2}`);
         }
         
-        if (!isLong && !isDayMode) {
+        if (!isLong && !isDayMode && !isList) {
             item.addClass('dayble-month-week-event');
             // @ts-ignore
             if (ev.startTime && ev.endTime) {
@@ -3967,7 +4271,7 @@ export default class DaybleCalendarView extends ItemView {
         }
 
         const hiddenIconPlacement = resolvedIconPlacement === 'none' || resolvedIconPlacement === 'hidden';
-        const forceAllDayLeft = isAllDaySection && !isAgenda && !isDayView && !isWeekView;
+        const forceAllDayLeft = isAllDaySection && !isAgenda && !isDayView && !isWeekView && !isList;
 
         const hasDescription = this.getEventDescriptionText(ev).trim().length > 0;
         const hasIcon = !hiddenIconPlacement && iconToUse;
@@ -4105,6 +4409,10 @@ export default class DaybleCalendarView extends ItemView {
             }
         }, { capture: true });
         item.ondragstart = e => {
+            if (isList) {
+                e.preventDefault();
+                return;
+            }
             this.isSelecting = false;
             this.isDragging = true;
             this.clearSelection();
@@ -4138,6 +4446,7 @@ export default class DaybleCalendarView extends ItemView {
             item.addClass('dayble-dragging');
         };
         item.ondragend = () => {
+            if (isList) return;
             item.removeClass('dayble-dragging');
             const di = (item as HTMLElement & { __dragImg?: HTMLElement }).__dragImg;
             if (di && di.parentElement) di.remove();
@@ -4147,7 +4456,7 @@ export default class DaybleCalendarView extends ItemView {
         };
 
         // Touch drag support for mobile (month/week view)
-        if (!this.plugin.settings.disableTouchSupport) {
+        if (!isList && !this.plugin.settings.disableTouchSupport) {
             let touchDragTimer: ReturnType<typeof setTimeout> | null = null;
             let touchDragging = false;
             let touchGhost: HTMLElement | null = null;
